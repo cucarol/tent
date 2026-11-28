@@ -8,11 +8,11 @@
 
 You and your agents talk a project into shape. You say what you want, decisions are made, files change. The files keep the result. Tent keeps the rest as a graph you can read: every goal, with what was said and given on the way to it and what came of it underneath.
 
-Agents write the graph as they work and read the part they need before they start. You open one page and see where the project stands and what each turn did. Tent works with Claude Code and Codex, on code, a novel or a video alike, and stays on your machine as plain Markdown.
+Agents write the graph as they work and read the part they need before they start. You open one page and see where the project stands and what each turn did. Tent works with Claude Code, Codex and DeepSeek Harness, on code, a novel or a video alike, and stays on your machine as plain Markdown.
 
 ## Quick start
 
-1. **Install the plugin** for Claude Code or Codex ([Install](#install)).
+1. **Install the plugin** for Claude Code, Codex or DeepSeek Harness ([Install](#install)).
 2. **In your project, tell your agent:**
 
    ```text
@@ -46,8 +46,8 @@ The first map comes from the project's folders, file names and what changes toge
 `tent view` opens the graph in your browser.
 
 - **The whole tree at once.** Goals are plain text, outputs are leaves, and the prompts of a goal fold into a count beside its name until you open it. Search covers the text of every Node.
-- **Time.** The timeline along the bottom has one bead for each turn an agent ended. Move along it and the tree is redrawn as it stood at that moment.
-- **Turns.** Pick a turn to see which session made it, when, what the agent last said, the files it changed and the Nodes those belong to. `Explain turn` asks the agent to walk you through it; the explanation plays paragraph by paragraph while the Nodes it speaks of light up on the tree.
+- **Time.** The timeline along the bottom marks each Node a session added, changed or removed, in that session's colour. Zoomed out, nearby points gather into one. Zoomed in, each point shows the face of the session that made it. Move along the timeline and the tree is redrawn as it stood at that moment.
+- **Turns.** Pick a point to see which session made it, when, what the agent last said and the Nodes it touched. `Explain this turn` asks that session to walk you through it; the explanation plays paragraph by paragraph while the Nodes it speaks of light up on the tree.
 - **Comments.** Point at what you mean and write what you want: a passage of a Node, a spot or an area of an image, a moment in a video, a few lines of a file, or several Nodes selected together. Each comment goes to one session, by default the one that last changed that Node, and reaches it in your words at once; the agent corrects the Node or the work and tells you what it did. A comment that could not be delivered shows why, and you can send it to another session.
 - **Your arrangement.** Drag a goal to change its order or the side of the tree it grows on, and draw or write around the tree. The layout keeps everything tidy as the graph grows, and none of this changes the graph.
 - **Save as file.** One HTML file holds the page with the graph as it stands. It opens in a browser on its own, to keep or to send.
@@ -66,38 +66,49 @@ Tent hands out pointers: a name, a type, a path and the opening line. The agent 
 
 ## Sessions
 
-Every turn is kept with the session that made it, shown by the host's own title. The page lists the sessions that worked on the project and whether each is running now, and colours each turn by its session, so you can tell what one session did from what another did. You switch sessions by talking to another one.
+Every turn is kept with the session that made it, shown by the host's own title. The page lists the sessions that worked on the project as small faces at the top right. A face has its eyes open while its session is running and shut while it is not. Each point on the timeline takes its session's colour, so you can tell what one session did from what another did. You switch sessions by talking to another one.
 
-Comments and `Explain this turn` reach a session through [cross-agent](https://github.com/cucarol/cucai), which Tent needs installed: `claude plugin install cross-agent@cucai` or `codex plugin add cross-agent@cucai`, after adding the `cucarol/cucai` marketplace.
+Comments and `Explain this turn` reach a session through [cross-agent](https://github.com/cucarol/cucai/tree/main/cross-agent). It delivers into the session's conversation and wakes the session when it is idle. If a delivery fails, the page shows why, for example a session that no longer exists.
 
 ## Install
 
-You need Node.js 22.19+ and Git. Tent works inside a Git repository and runs `git init` in a folder that is not one yet.
+You need Node.js 22.19+ and Git. cross-agent, which carries comments and explanations to a session, needs Node.js 24+. Tent works inside a Git repository and runs `git init` in a folder that is not one yet.
+
+Tent and cross-agent are both in the [cucai](https://github.com/cucarol/cucai) plugin marketplace.
 
 **Claude Code:**
 
 ```sh
-claude plugin install tent --marketplace "https://github.com/cucarol/tent.git#plugin-dist"
+claude plugin marketplace add cucarol/cucai
+claude plugin install tent@cucai
+claude plugin install cross-agent@cucai
 ```
-
-If your Claude Code has no `--marketplace` option, run `claude plugin marketplace add "https://github.com/cucarol/tent.git#plugin-dist"`, then `claude plugin install tent@tent`.
 
 **Codex:**
 
 ```sh
-codex plugin marketplace add cucarol/tent --ref plugin-dist && codex plugin add tent@tent
+codex plugin marketplace add cucarol/cucai
+codex plugin add tent@cucai
+codex plugin add cross-agent@cucai
 ```
 
-Each plugin bundles two Skills (`init` and `graph`), the Start and Stop Hooks and the CLI; it needs no npm install. Claude Code turns the Hooks on with the plugin. Codex asks you to review them. Every command works without them. Details: [installing, updating, removing, building from source](docs/INSTALL.md).
+**DeepSeek Harness:** follow [Install in DeepSeek Harness](docs/INSTALL.md#deepseek-harness) for Tent and [the cross-agent guide](https://github.com/cucarol/cucai/blob/main/cross-agent/README.md#install-in-deepseek-harness) for cross-agent.
+
+Each plugin bundles two Skills (`init` and `graph`), the Start and Stop Hooks and the CLI. It needs no npm install. Claude Code turns the Hooks on with the plugin. Codex asks you to review them the first time. Every command works without them. Details: [installing, updating, removing, building from source](docs/INSTALL.md).
 
 Or give your agent this:
 
 ```text
-Install the Tent plugin. In Claude Code run
-claude plugin install tent --marketplace "https://github.com/cucarol/tent.git#plugin-dist"
+Install the Tent and cross-agent plugins from the cucarol/cucai marketplace.
+In Claude Code run
+claude plugin marketplace add cucarol/cucai
+claude plugin install tent@cucai
+claude plugin install cross-agent@cucai
 In Codex run
-codex plugin marketplace add cucarol/tent --ref plugin-dist && codex plugin add tent@tent
-Check that the three Tent Skills appear and that the Hooks are enabled.
+codex plugin marketplace add cucarol/cucai
+codex plugin add tent@cucai
+codex plugin add cross-agent@cucai
+Check that the Tent Skills init and graph appear and that the Hooks are enabled.
 ```
 
 Prebuilt packages are attached to each [release](https://github.com/cucarol/tent/releases/latest). For the CLI alone, `npm install -g vibe-tent` gives you the `tent` command.

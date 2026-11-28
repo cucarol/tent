@@ -191,7 +191,7 @@ Read and record
 
 Show
   tent view [--no-open]              Show the graph to the user in a browser.
-  tent view --output <new-file>  Write the page with the graph as it stands into one HTML file
+  tent view --output <new-file>      Write the page with the graph as it stands into one HTML file.
   tent export --output <directory>   Copy the graph and its history to a new directory.
 
 More

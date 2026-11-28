@@ -2,38 +2,38 @@
 
 ## 0.3.0
 
-Tent is now a context graph the user reads: a tree of what the user wants, what was said and given on the way, and what came of it, with a page that shows it over time. A workspace made by an earlier version is set up again: delete its `.tent/` and run `tent init`.
+Tent is now a context graph the user reads: a tree of what the user wants, what was said and given on the way, and what came of it, with a page that shows it over time. Turns are kept with the host's own sessions, and comments go back to one session. A workspace made by an earlier version is set up again: delete its `.tent/` and run `tent init`.
 
 ### The graph
 
 - The graph is a tree. A `goal` is something the user wants, and only a goal has children. A `prompt` is what was said or given on the way to a goal and applies to everything under it. An `output` is what came of the goal it sits under. The top level holds one goal: why the project exists.
-- A Node is one Markdown file in its own directory, `<name>/<name>.md`; a directory inside another Node's directory is its child. Frontmatter holds `id`, `type` and `files`, and the first paragraph of the body is what Tent shows wherever it lists the Node.
+- A Node is one Markdown file in its own directory, `<name>/<name>.md`. A directory inside another Node's directory is its child. Frontmatter holds `id`, `type` and `files`, and the first paragraph of the body is what Tent shows wherever it lists the Node.
 - `files` names the files, directories, file-name prefixes and Markdown sections a Node is about, from the Workspace root, so a Node keeps its files when it moves.
-- `tent node create` makes a Node. Everything after that is done to the files with the host's own tools: editing, renaming, moving and deleting. A Node refers to another with a link to its id, `[Sign-in](node-k2m9qa)`, which holds through renames and moves.
-- Every change to a Node or a Role is one event in history with the bytes before and after. `tent node history <node-id>` pages a Node's versions, also after it was deleted.
-- `.tent/` is an Open Knowledge Format v0.3 bundle and can be read without Tent.
+- `tent node create` makes a Node. Agents edit, rename, move and delete Node files with the host's own tools. A Node refers to another with a link to its id, `[Sign-in](node-k2m9qa)`, which holds through renames and moves.
+- Every change to a Node is one event in history with the bytes before and after. `tent node history <node-id>` pages a Node's versions, also after it was deleted.
+- `.tent/` is an Open Knowledge Format 0.3 bundle and can be read without Tent.
+
+### Sessions
+
+- Each turn is recorded with its host, its session and the host's own title for that session. Roles, Role files and Cards are removed.
+- Comments and requests to explain a turn go to one session through the cross-agent plugin, which delivers into the session's conversation and wakes it when it is idle. Tent keeps whether each was delivered and why one was not.
 
 ### Hooks
 
 - Start: when a session starts in a Workspace, Tent adds three lines to its context: what the graph is, where the top goal is, and to record what the user wants and settles before the turn ends.
-- Stop delivers the user's notes, names the Nodes that cover changed files or says when none cover them, and reports documents with problems.
+- Stop records what the turn did and says nothing, unless a Tent file the Agent wrote has a problem.
 - Linked worktrees share one graph. A session's Stop checks the checkout where it started.
 
 ### The page
 
 - `tent view` serves a page that shows the tree and follows the work as it is done. Its address stays the same from one run to the next.
-- The timeline has one bead for each turn. Moving along it redraws the tree as it stood at that moment.
-- A turn shows which Role's session made it, when, what the Agent last said, the files it changed and the Nodes those belong to. `Explain turn` asks the Agent to explain it, and the explanation plays across the tree with the Nodes it links marked.
-- A note reaches the Agent in the user's words at its next turn, or at once when it is addressed to a Role. It can be on a Node, a passage of it, several Nodes selected together, or a file a Node shows and a place in it: a point or an area of an image, a time in a video or audio file, lines of a text file.
-- Dragging on the canvas selects; dragging a goal changes its order among its siblings or the side of the top goal it grows on. The user can draw and write around the tree.
-- The page lists the Roles with their latest turns and shows the Workspace's `AGENTS.md`.
+- The sessions that worked on the Workspace are small faces at the top right, with their eyes open while the session is running. A face's × removes it from the list until that session makes a newer turn.
+- The timeline marks each Node a session added, changed or removed, in the session's colour. Nearby points gather when zoomed out. Zoomed in, a point shows its session's face. Moving along the timeline redraws the tree as it stood at that moment.
+- A point's card shows the session, when, what the Agent last said and the Nodes it touched. `Explain this turn` asks that session, and the explanation plays across the tree with the Nodes it links marked.
+- A comment can be on a Node, a passage of it, several Nodes selected together, or a file a Node shows and a place in it: a point or an area of an image, a time in a video or audio file, lines of a text file. Comments are submitted together. Each goes to one session, by default the one that last changed the Node, and shows as sending, delivered or not delivered with the reason. A comment that was not delivered can be sent again, to the same session or another.
+- Dragging on the canvas selects. Dragging a goal changes its order among its siblings or the side of the top goal it grows on. The user can draw, write and place pictures around the tree.
+- The page has search, a Help that lists shortcuts and gestures, English and Simplified Chinese, and a layout for a narrow side panel.
 - `tent view --output <new-file>` and the page's `Save as file` button write the page with the graph as it stands into one HTML file that opens in a browser on its own.
-
-### Roles
-
-- A Role is one document at `.tent/roles/<role>.md`, and its file name is its name.
-- `tent role tell <role> --from <role> --message <text>` leaves a message for a Role. `tent role listen <role>` delivers messages to a session as they arrive, and each host's plugin wakes a session that is idle. `tent role list` shows who is listening and what waits.
-- Cards are removed; a handoff is a message.
 
 ### Mapping a project
 
@@ -43,8 +43,9 @@ Tent is now a context graph the user reads: a tree of what the user wants, what 
 
 ### Plugin
 
-- Three Skills: `init`, `graph` and `role`, shown by the host as `tent:init`, `tent:graph` and `tent:role`.
-- Both plugins register the Start and Stop hooks.
+- Plugins for Claude Code, Codex and DeepSeek Harness, installed from the `cucai` marketplace as `tent@cucai` for Claude Code and Codex.
+- Two Skills: `init` and `graph`, shown by the host as `tent:init` and `tent:graph`.
+- Each plugin registers the Start and Stop hooks.
 
 ## 0.2.1
 

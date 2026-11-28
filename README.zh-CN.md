@@ -8,11 +8,11 @@
 
 你和 Agent 一句一句把项目聊成形。你说想要什么，一个个决定定下来，文件跟着变。文件里留下的是结果。其余的由 Tent 记成一张你读得懂的图谱：每个 goal 底下，是路上说过的、给过的，和它做成的样子。
 
-Agent 边干活边写图谱，动手前先读用得上的那一片。你打开一个页面，就看到项目现在到了哪儿、每一轮做了什么。Tent 支持 Claude Code 和 Codex，代码、小说、视频都一样用，数据是你电脑上的 Markdown 文件。
+Agent 边干活边写图谱，动手前先读用得上的那一片。你打开一个页面，就看到项目现在到了哪儿、每一轮做了什么。Tent 支持 Claude Code、Codex 和 DeepSeek Harness，代码、小说、视频都一样用，数据是你电脑上的 Markdown 文件。
 
 ## 快速开始
 
-1. **安装插件**，Claude Code 或 Codex 都可以（见[安装](#安装)）。
+1. **安装插件**，Claude Code、Codex 或 DeepSeek Harness 都可以（见[安装](#安装)）。
 2. **在项目里对 Agent 说：**
 
    ```text
@@ -46,8 +46,8 @@ Agent 边干活边写图谱，动手前先读用得上的那一片。你打开�
 `tent view` 在浏览器里打开图谱。
 
 - **整棵树一眼看全。** goal 是文字，output 是叶子，一个 goal 的 prompt 收成名字旁边的一个数，点开才展开。搜索能搜到每个 Node 的正文。
-- **时间。** 底下的时间轴上，Agent 每结束一轮就有一颗珠子。沿着它往回走，树就画成那一刻的样子。
-- **每一轮。** 选一轮，看到是哪个会话做的、什么时候、Agent 最后说了什么、改了哪些文件、这些文件属于哪些 Node。点 `Explain this turn`，Agent 会带你走一遍：解释一段一段地播，说到的 Node 在树上亮起来。
+- **时间。** 底下的时间轴标出每个会话加了、改了、删了哪些 Node，颜色是那个会话的颜色。缩小时，挨得近的点合成一个；放大后，每个点显出做这件事的会话的脸。沿着时间轴往回走，树就画成那一刻的样子。
+- **每一轮。** 选一个点，看到是哪个会话做的、什么时候、Agent 最后说了什么、碰了哪些 Node。点 `Explain this turn`，那个会话会带你走一遍：解释一段一段地播，说到的 Node 在树上亮起来。
 - **批注。** 指着你说的东西，写下你想要的：Node 里的一段话、图上的一个点或一块、视频里的某一刻、文件里的几行，或者一起选中的几个 Node。每条批注发给一个会话，默认是最后改过那个 Node 的会话，原话当场送到；它改好 Node 或者活，再告诉你它做了什么。没送到的批注会写明原因，你可以改发给别的会话。
 - **你自己的摆法。** 拖动一个 goal，换它的先后顺序，或者换它长在树的哪一侧；也可以在树旁边画和写。图谱怎么长，排版都保持整齐，这些摆法不改图谱。
 - **存成文件。** 一个 HTML 文件装下页面和此刻的图谱，在浏览器里单独就能打开，留着看或者发给别人。
@@ -60,44 +60,55 @@ Tent 只在 Agent 一轮工作的开头和结尾说话，中间的事交给它�
 
 - **会话开始时**，三行：图谱是什么，顶上的 goal 在哪儿，以及你说了想要什么、定了什么，要在这一轮结束前记下来。
 - **动手之前**，Agent 可以运行 `tent load <文件>`。Tent 列出管这些文件的 Node，再列出它们上方的 goal 和各自的 prompt，Agent 就从「这活为了什么」和「关于它说过什么」开始。
-- **一轮结束时**，如果这一轮改了文件，Tent 点出管这些文件的 Node，和这份工作所在的各个 goal 的 prompt。Agent 拿每个 Node 去对它该对的东西：goal 对你现在要什么，prompt 对说过的、给过的，output 对文件。goal 变了，Agent 会告诉你。
+- **一轮结束时**，Tent 记下这一轮做了什么，不出声；只有 Agent 写的 Tent 文件有问题时才说。让图谱保持属实是你正在对话的那个会话的事：它记下你要什么、定了什么，也改掉被它的工作弄得不对的 Node。goal 变了，Agent 会告诉你。
 
 Tent 给的是指路的信息：名字、类型、路径和开头一段。读、改、搜，Agent 用它本来就有的工具。
 
 ## 会话
 
-每一轮都记着是哪个会话做的，用宿主自己给会话起的标题显示。页面列出在这个项目上干过活的会话、各自现在是否在运行，并按会话给每一轮上色，你能分清哪个会话做了什么。换会话就是去跟另一个会话说话。
+每一轮都记着是哪个会话做的，用宿主自己给会话起的标题显示。页面右上角用一张张小脸列出在这个项目上干过活的会话：会话在运行时睁眼，不在运行时闭眼。时间轴上每个点用它那个会话的颜色，你能分清哪个会话做了什么。换会话就是去跟另一个会话说话。
 
-批注和 `Explain this turn` 经 [cross-agent](https://github.com/cucarol/cucai) 送到会话，Tent 需要装上它：先添加 `cucarol/cucai` 插件市场，再运行 `claude plugin install cross-agent@cucai` 或 `codex plugin add cross-agent@cucai`。
+批注和 `Explain this turn` 经 [cross-agent](https://github.com/cucarol/cucai/tree/main/cross-agent) 送到会话：它把内容送进会话的对话里，会话空闲时会被叫醒。没送到时，页面写明原因，比如那个会话已经不在了。
 
 ## 安装
 
-需要 Node.js 22.19+ 和 Git。Tent 在 Git 仓库里工作，文件夹还不是仓库时会先运行 `git init`。
+需要 Node.js 22.19+ 和 Git。负责把批注和讲解送到会话的 cross-agent 需要 Node.js 24+。Tent 在 Git 仓库里工作，文件夹还不是仓库时会先运行 `git init`。
+
+Tent 和 cross-agent 都在 [cucai](https://github.com/cucarol/cucai) 插件市场里。
 
 **Claude Code：**
 
 ```sh
-claude plugin install tent --marketplace "https://github.com/cucarol/tent.git#plugin-dist"
+claude plugin marketplace add cucarol/cucai
+claude plugin install tent@cucai
+claude plugin install cross-agent@cucai
 ```
-
-如果你的 Claude Code 没有 `--marketplace` 选项，先运行 `claude plugin marketplace add "https://github.com/cucarol/tent.git#plugin-dist"`，再运行 `claude plugin install tent@tent`。
 
 **Codex：**
 
 ```sh
-codex plugin marketplace add cucarol/tent --ref plugin-dist && codex plugin add tent@tent
+codex plugin marketplace add cucarol/cucai
+codex plugin add tent@cucai
+codex plugin add cross-agent@cucai
 ```
 
-每个插件都自带两个 Skill（`init` 和 `graph`）、Start 和 Stop 两个 Hook，以及 CLI，不需要 npm install。Claude Code 装上插件 Hook 就启用；Codex 会请你审查它们。不启用 Hook，所有命令照样能用。详见 [安装、更新、卸载、从源码构建](docs/INSTALL.md)。
+**DeepSeek Harness：** Tent 按[在 DeepSeek Harness 里安装](docs/INSTALL.md#deepseek-harness)装，cross-agent 按[它的说明](https://github.com/cucarol/cucai/blob/main/cross-agent/README.md#install-in-deepseek-harness)装。
+
+每个插件都自带两个 Skill（`init` 和 `graph`）、Start 和 Stop 两个 Hook，以及 CLI，不需要 npm install。Claude Code 装上插件 Hook 就启用；Codex 第一次会请你审查它们。不启用 Hook，所有命令照样能用。详见 [安装、更新、卸载、从源码构建](docs/INSTALL.md)。
 
 也可以把下面这段发给你的 Agent：
 
 ```text
-Install the Tent plugin. In Claude Code run
-claude plugin install tent --marketplace "https://github.com/cucarol/tent.git#plugin-dist"
+Install the Tent and cross-agent plugins from the cucarol/cucai marketplace.
+In Claude Code run
+claude plugin marketplace add cucarol/cucai
+claude plugin install tent@cucai
+claude plugin install cross-agent@cucai
 In Codex run
-codex plugin marketplace add cucarol/tent --ref plugin-dist && codex plugin add tent@tent
-Check that the three Tent Skills appear and that the Hooks are enabled.
+codex plugin marketplace add cucarol/cucai
+codex plugin add tent@cucai
+codex plugin add cross-agent@cucai
+Check that the Tent Skills init and graph appear and that the Hooks are enabled.
 ```
 
 每个 [Release](https://github.com/cucarol/tent/releases/latest) 都附有构建好的包。只要 CLI 的话，`npm install -g vibe-tent` 会提供 `tent` 命令。
