@@ -3,12 +3,10 @@ import * as path from "node:path";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { parse } from "yaml";
 
-export const hosts = ["codex", "claude-code"];
+export const hosts = ["codex", "claude-code", "dsh"];
 
-/** Each host shell's own Agent documents, by the package path they take. */
 export const hostDocuments = {
-  "host-hooks.md": "skills/tent-init/references/host-hooks.md",
-  "host-role.md": "skills/tent-role/references/host-role.md",
+  "host-hooks.md": "skills/init/references/host-hooks.md",
 };
 
 function check(condition, message) {
@@ -53,7 +51,6 @@ export function validateSkill(file, text) {
     `${file}: description must contain 1–1024 characters`,
   );
   check(!/<[^>]*>/.test(description), `${file}: description contains XML tags`);
-  // Current English descriptions begin with a third-person action (Creates, Reads, ...).
   check(
     /^[A-Za-z]+s\b/.test(description) && !/^(?:I|We|You|Use|This|These)\b/i.test(description),
     `${file}: description must describe the Skill in third person`,
@@ -73,8 +70,8 @@ export function validateDocuments(documents) {
       if (/^[a-z][a-z0-9+.-]*:/i.test(link) || link.startsWith("#")) continue;
       const target = decodeURIComponent(link.split("#")[0]);
       if (!target.endsWith(".md")) continue;
-      check(skill, `${file}: references must not link other Markdown files`);
       const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(file), target));
+      check(skill, `${file}: references must not link other Markdown files`);
       check(
         /(?:^|\/)references\//.test(resolved) && documents.has(resolved),
         `${file}: missing or non-reference target ${link}`,
@@ -110,7 +107,10 @@ export async function readAgentDocuments(root) {
 export async function validateCommonDocuments(root) {
   const documents = await readAgentDocuments(root);
   for (const [file, text] of documents)
-    check(!/\b(?:codex|claude(?:[ -]code)?)\b/i.test(text), `${file}: common text names a host`);
+    check(
+      !/\b(?:codex|claude(?:[ -]code)?|dsh|deepseek harness)\b/i.test(text),
+      `${file}: common text names a host`,
+    );
   return documents;
 }
 
@@ -130,14 +130,42 @@ function inside(root, file) {
 }
 
 export async function validateHostPackage(root, host) {
-  validateDocuments(await readAgentDocuments(root));
+  const documents = await readAgentDocuments(root);
+  validateDocuments(documents);
+  const realRoot = await fs.realpath(root);
+  const page = await fs.realpath(path.join(root, "web", "index.html"));
+  check(inside(realRoot, page) && (await fs.stat(page)).isFile(), `${host}: missing local page`);
+  if (host === "dsh") {
+    const pkg = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8"));
+    const patchFile = pkg.dsh?.bundle?.patch;
+    check(
+      pkg.name === "dsh-tent" && pkg.type === "module" && pkg.version && pkg.engines?.dsh,
+      "dsh: expected a versioned ESM bundle with a DSH engine",
+    );
+    for (const file of [pkg.main, patchFile]) {
+      check(typeof file === "string" && file.length > 0, "dsh: missing bundle entry");
+      const entry = await fs.realpath(path.resolve(root, file));
+      check(
+        inside(realRoot, entry) && (await fs.stat(entry)).isFile(),
+        "dsh: invalid bundle entry",
+      );
+    }
+    const patch = parse(await fs.readFile(path.join(root, patchFile), "utf8"));
+    check(
+      Array.isArray(patch) &&
+        patch.some((row) => row.insert?.some((entry) => entry.name === pkg.name)),
+      "dsh: bundle patch does not mount the package",
+    );
+    for (const target of Object.values(hostDocuments))
+      check(documents.has(target), `dsh: missing ${target}`);
+    return;
+  }
   const hooks = JSON.parse(await fs.readFile(path.join(root, "hooks/hooks.json"), "utf8")).hooks;
   check(
-    JSON.stringify(Object.keys(hooks).sort()) === JSON.stringify(["Stop"]),
-    `${host}: expected the Stop hook`,
+    JSON.stringify(Object.keys(hooks).sort()) === JSON.stringify(["SessionStart", "Stop"]),
+    `${host}: expected SessionStart and Stop hooks`,
   );
   const variable = host === "codex" ? "PLUGIN_ROOT" : "CLAUDE_PLUGIN_ROOT";
-  const realRoot = await fs.realpath(root);
   for (const [event, entries] of Object.entries(hooks)) {
     check(entries.length > 0, `${host}: missing ${event} command`);
     for (const entry of entries) {
@@ -154,20 +182,20 @@ export async function validateHostPackage(root, host) {
           `${host}: Hook points outside the package`,
         );
         check((await fs.stat(filename)).isFile(), `${host}: Hook launcher is not a file`);
-        const action = {
-          SessionStart: "start",
-          PostToolUse: "tool",
-          UserPromptSubmit: "prompt",
-          Stop: "stop",
-        }[event];
-        check(command.endsWith(` -- ${action}`), `${host}: wrong Hook action`);
+        const start = event === "SessionStart";
+        const action = start ? "start" : "stop";
+        check(command.endsWith(" -- " + action), `${host}: wrong Hook action`);
         const launcher = await fs.readFile(filename, "utf8");
+        if (!start)
+          check(
+            new RegExp('runTurnHook\\(\\s*"' + host + '"').test(launcher),
+            `${host}: launcher must fix its host`,
+          );
+        const runtime = "../" + (start ? "start-hook.mjs" : "turn-hook.mjs");
         check(
-          new RegExp(`runTurnHook\\(\\s*"${host}"`).test(launcher),
-          `${host}: launcher must fix its host`,
+          launcher.includes('new URL("' + runtime + '", import.meta.url)'),
+          `${host}: missing local Hook runtime`,
         );
-        const runtime = launcher.match(/new URL\("([^"]+)", import\.meta\.url\)/)?.[1];
-        check(runtime, `${host}: missing local CLI reference`);
         const runtimePath = await fs.realpath(path.resolve(path.dirname(filename), runtime));
         check(inside(realRoot, runtimePath), `${host}: CLI points outside the package`);
       }

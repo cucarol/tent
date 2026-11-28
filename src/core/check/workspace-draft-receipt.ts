@@ -4,7 +4,6 @@ import { workspaceDraftCounts } from "./workspace-draft-report.js";
 
 const RECEIPT_BYTES = 4096;
 
-/** Shared by draft publication and staged consumption. */
 export function workspaceDraftReportPath(filename: string): string {
   return /\.json$/i.test(filename)
     ? filename.replace(/\.json$/i, ".report.json")
@@ -12,21 +11,10 @@ export function workspaceDraftReportPath(filename: string): string {
 }
 
 type Locations = { workspaceRoot: string; draft: string; report: string };
-type SampleKey =
-  | "guidanceFiles"
-  | "issues"
-  | "inspectionErrors"
-  | "unassignedImports"
-  | "warnings"
-  | "importIssues"
-  | "parts";
+type SampleKey = "guidanceFiles" | "issues" | "inspectionErrors" | "warnings" | "parts";
 
 export function workspaceDraftExitCode(summary: WorkspaceDraftSummary): 0 | 1 {
-  return summary.issues.length ||
-    summary.inspectionErrors.length ||
-    summary.unassignedImports.length
-    ? 1
-    : 0;
+  return summary.issues.length || summary.inspectionErrors.length ? 1 : 0;
 }
 
 /** Final serialization is budgeted, including JSON escaping and the stdout newline. */
@@ -60,13 +48,10 @@ export function formatWorkspaceDraft(
     guidanceFiles: summary.guidanceFiles,
     issues: summary.issues.map(({ code, object, fix }) => ({ code, object, fix })),
     inspectionErrors: summary.inspectionErrors,
-    unassignedImports: summary.unassignedImports,
     warnings: summary.warnings,
-    importIssues: summary.importIssues,
-    parts: summary.parts.map(({ ref, path, parent, textFiles }) => ({
+    parts: summary.parts.map(({ ref, path, textFiles }) => ({
       ref,
       path,
-      ...(parent ? { parent } : {}),
       textFiles,
     })),
   };
@@ -74,13 +59,8 @@ export function formatWorkspaceDraft(
     if (items.length)
       receipt.omitted[key] = { count: items.length, at: sampleLocation(key as SampleKey) };
   }
-  // Raw history, imports and per-part evidence stay in the snapshot report.
   for (const [key, count, at] of [
     ["history", summary.history.length, "ref/history lines: history"],
-    ["imports", summary.imports.edges.length, "ref/imports lines: imports.edges"],
-    ["testImports", summary.testImports.edges.length, "ref/testImports lines: testImports.edges"],
-    ["testedBy", counts.testedBy, "ref lines: part.testedBy"],
-    ["coChanges", counts.coChanges, "ref lines: part.coChanges"],
     ["issueFacts", counts.issues, "ref/finding lines: issues.value.facts"],
   ] as const) {
     if (count) receipt.omitted[key] = { count, at };
@@ -99,13 +79,9 @@ export function formatWorkspaceDraft(
           ...Object.entries(receipt.omitted).map(
             ([key, value]) => `${key}: ${value.count} omitted; report ${value.at}`,
           ),
-          ...(counts.importIssues
-            ? ["Import issues describe unresolved code references; they are advisory."]
-            : []),
         ].join("\n") + "\n";
 
   // Round-robin gives each actionable category and guidance a chance before extra rows.
-  // Each sample is whole; omitted evidence always has a count and an exact report location.
   const keys = Object.keys(samples) as SampleKey[];
   for (let row = 0; row < 3; row++) {
     for (const key of keys) {

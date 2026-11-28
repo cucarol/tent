@@ -8,17 +8,17 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { scaffoldInWorkspace } from "./scaffold.js";
 
-test("separate CLI processes retain native edits through brief and read the original history version", async (t) => {
+test("separate CLI processes retain native edits through check and read the original history version", async (t) => {
   const workspace = await fs.mkdtemp(path.join(testScratchRoot(), "history-process-"));
   t.after(() => removeTestFixture(workspace, { recursive: true, force: true }));
   await scaffoldInWorkspace(workspace, {
     name: "History",
-    nodes: [{ id: "node-alpha", name: "A", type: "prompt", body: "Original body" }],
+    nodes: [{ id: "node-alpha0", name: "A", type: "goal", body: "Original body" }],
   });
   const adapter = openTestFs(path.join(workspace, ".tent"));
   await initializeFixtureHistory(path.join(workspace, ".tent"));
   const raw = await fs.readFile(path.join(workspace, ".tent/A/A.md"), "utf8");
-  const captured = await adapter.history.captureUnlocked([{ path: "A/A.md", raw }], {
+  const captured = await adapter.history.capture([{ path: "A/A.md", raw }], {
     operation: "test.fixture",
   });
   const run = (args: string[]) =>
@@ -43,14 +43,14 @@ test("separate CLI processes retain native edits through brief and read the orig
       child.on("close", (code) => resolve({ code, stdout, stderr }));
     });
   await fs.writeFile(path.join(workspace, ".tent/A/A.md"), raw.replace("Original", "Native edit"));
-  const checked = await run(["workspace", "check", "--json"]);
+  const checked = await run(["check", "--json"]);
   assert.equal(checked.code, 0, checked.stderr);
   const version = captured.versions[0]!;
   assert.notEqual(await adapter.history.currentCommit(), version.commit);
   const historical = await run([
     "node",
     "history",
-    "node-alpha",
+    "node-alpha0",
     "--version",
     JSON.stringify(version),
   ]);

@@ -1,77 +1,111 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
+import test from "node:test";
 import path from "node:path";
-import test, { type TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { runLoadCommand } from "../src/cli/load-command.js";
-import { initializeTentWorkspace } from "../src/fs/workspace-init.js";
-import { removeTestFixture } from "./node-fs.js";
+import { runNodeCommand } from "../src/cli/node-commands.js";
+import { graphFixture } from "./graph-fixture.js";
 
-const execute = promisify(execFile);
-const scratch = fileURLToPath(new URL("../.scratch/judge-loop-types/load/", import.meta.url));
-
-async function fixture(t: TestContext) {
-  await fs.mkdir(scratch, { recursive: true });
-  const root = await fs.mkdtemp(path.join(scratch, "case-"));
-  t.after(() =>
-    removeTestFixture(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }),
-  );
-  await execute("git", ["-C", root, "init", "--quiet", "-b", "main"], { windowsHide: true });
-  await initializeTentWorkspace(root);
-  const systemRoot = path.join(root, ".tent");
-  async function node(place: string, type: string, metadata = "") {
-    const name = path.posix.basename(place);
-    const file = path.join(systemRoot, place, `${name}.md`);
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    await fs.writeFile(
-      file,
-      `---\nid: node-${name.toLowerCase()}\ntype: ${type}\n${metadata}---\nBody of ${name}.\n`,
-    );
-    return file;
-  }
-  return { root, systemRoot, node };
-}
-
-test("tent load lists the covering Nodes, then direct prompts of each and of every goal above, nearest first", async (t) => {
-  const f = await fixture(t);
-  await f.node("Product", "goal", "description: What the product is for.\n");
-  const ways = await f.node("Product/Ways", "prompt", "description: How we work.\n");
-  await f.node("Product/Auth", "goal", "resource: ../../../src/auth/\n");
-  const codes = await f.node("Product/Auth/Codes", "prompt", "description: Email codes.\n");
-  await f.node("Product/Auth/Old", "prompt", "status: deprecated\n");
+test("load uses the actual Node file and lists the nearest goal and its prompts first", async (t) => {
+  const f = await graphFixture(t);
+  const top = path.join(f.systemRoot, "Top/Top.md");
+  const ways = await f.node("Top/Ways/Ways.md", { id: "node-ways00", type: "prompt" });
+  const auth = await f.node("Top/Auth/Auth.md", {
+    id: "node-auth00",
+    type: "goal",
+    files: ["src/"],
+  });
+  const codes = await f.node("Top/Auth/Codes/Codes.md", { id: "node-codes0", type: "prompt" });
   const login = await f.node(
-    "Product/Auth/Login",
-    "output",
-    "description: The sign-in page.\nresource: ../../../../src/auth/login.ts\n",
+    "Top/Auth/Login/Before rename.md",
+    { id: "node-login0", type: "output", files: ["src/login.ts"], description: 42 },
+    "\r\nThe sign-in\r\npage.\r\n  \r\nThe rest stays in the file.",
   );
-  const style = await f.node("Product/Auth/Login/Style", "prompt");
-  const result = await runLoadCommand([
-    "--workspace",
-    f.root,
-    path.join(f.root, "src", "auth", "login.ts"),
-  ]);
+  await f.projectFile("src/login.ts", "code");
+  await f.projectFile("src/ignored.ts", "ignored");
+  await f.projectFile(".gitignore", "src/ignored.ts\n");
+  const load = (...args: string[]) => runLoadCommand(["--workspace", f.workspace, ...args]);
+  const result = await load("src/login.ts");
   assert.equal(result.exitCode, 0, result.stderr);
   assert.equal(
     result.stdout,
-    "These Tent Nodes cover src/auth/login.ts:\n" +
-      `- Login (output): ${login} — The sign-in page.\n\n` +
-      "Prompts above them, nearest first:\n" +
-      `- Style (prompt): ${style}\n` +
-      `- Codes (prompt): ${codes} — Email codes.\n` +
-      `- Ways (prompt): ${ways} — How we work.\n`,
+    [
+      "These Tent Nodes cover src/login.ts:",
+      "- Login (output): " + login + " — The sign-in page.",
+      "",
+      "Above them, nearest first:",
+      "- Auth (goal): " + auth,
+      "- Codes (prompt): " + codes,
+      "- Top (goal): " + top,
+      "- Ways (prompt): " + ways,
+      "",
+    ].join("\n"),
+  );
+  const none = await load("src/ignored.ts");
+  assert.equal(
+    none.stdout,
+    [
+      "No Tent Node covers src/ignored.ts.",
+      "",
+      "Above them, nearest first:",
+      "- Top (goal): " + top,
+      "- Ways (prompt): " + ways,
+      "",
+    ].join("\n"),
+  );
+  const outside = path.join(path.dirname(f.workspace), "elsewhere.ts");
+  assert.equal(
+    (await load(outside)).stderr,
+    outside + " is outside the Workspace at " + f.workspace + ".\n",
   );
 });
 
-test("tent load says when no Node covers the files and refuses paths outside the Workspace", async (t) => {
-  const f = await fixture(t);
-  await f.node("Docs", "goal", "resource: ../../docs/\n");
-  const none = await runLoadCommand(["--workspace", f.root, path.join(f.root, "src", "a.ts")]);
-  assert.equal(none.exitCode, 0, none.stderr);
-  assert.equal(none.stdout, "No Tent Node covers src/a.ts.\n");
-  const outside = path.join(path.dirname(f.root), "elsewhere.ts");
-  const refused = await runLoadCommand(["--workspace", f.root, outside]);
-  assert.equal(refused.exitCode, 1);
-  assert.equal(refused.stderr, `${outside} is outside the Workspace at ${f.root}.\n`);
+test("load by id uses type and creation order and ignores legacy status", async (t) => {
+  const f = await graphFixture(t);
+  const create = async (name: string, type: string, id: string, parent = "node-top000") => {
+    const made = await runNodeCommand(
+      "create",
+      [name, "--type", type, "--id", id, "--parent", parent],
+      { workspace: f.workspace, json: true },
+    );
+    assert.equal(made.exitCode, 0, made.stderr);
+  };
+  await create("Last type", "output", "node-out000");
+  await create("Z prompt", "prompt", "node-prompt");
+  await create("A prompt", "prompt", "node-apr000");
+  await create("Goal", "goal", "node-goal00");
+  await f.node("Top/Retired/Retired.md", { id: "node-retire", type: "goal", status: "deprecated" });
+  await f.node(
+    "Top/Retired/Child/Child.md",
+    {
+      id: "node-child0",
+      type: "output",
+      files: ["retired.md"],
+      resource: "legacy.md",
+      sources: { ignored: true },
+      tags: 42,
+    },
+    "𠮷".repeat(201),
+  );
+  await f.projectFile("retired.md");
+  const load = (...args: string[]) => runLoadCommand(["--workspace", f.workspace, ...args]);
+  const actual = await load("node-top000");
+  assert.match(
+    actual.stdout,
+    /Top \(goal\):[^\n]+\n\nUnder it:\n- Z prompt \(prompt\):[^\n]+\n- A prompt \(prompt\):[^\n]+\n- Goal \(goal\):[^\n]+\n- Retired \(goal\):[^\n]+\n- Last type \(output\):/,
+  );
+  const child = await load("node-child0");
+  assert.equal(child.exitCode, 0, child.stderr);
+  assert.ok(child.stdout.split("\n")[0]?.endsWith(" — " + "𠮷".repeat(200) + "…"));
+  assert.match((await load("retired.md")).stdout, /^These Tent Nodes cover retired.md:/);
+  await f.projectFile("legacy.md");
+  assert.match((await load("legacy.md")).stdout, /^No Tent Node covers legacy.md\./);
+  const goal = await load("node-goal00");
+  assert.match(goal.stdout, /^Goal \(goal\):[^\n]+\n\nAbove it, nearest first:\n- Top \(goal\):/);
+  await fs.rename(
+    path.join(f.systemRoot, "Top/Z prompt"),
+    path.join(f.systemRoot, "Top/Z renamed"),
+  );
+  const renamed = await load("node-top000");
+  assert.match(renamed.stdout, /Under it:\n- Z renamed[^\n]+Z prompt\.md\n- A prompt/);
 });

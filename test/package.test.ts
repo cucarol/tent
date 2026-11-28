@@ -6,8 +6,6 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isValidTentIndexMarker } from "../src/core/store/scaffold.js";
-import { listBundledSkillNames } from "./fixtures/bundled-skills.js";
 import { initializeFixtureRepository } from "./scratch.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -111,7 +109,7 @@ async function runCliOk(cwd: string, ...args: string[]): Promise<RunResult> {
   return runOk(process.execPath, ["--import", tsxImport, cliSource, ...args], cwd);
 }
 
-test("tent new adopts an existing project without touching project files", async () => {
+test("tent init adopts an existing project without touching project files", async () => {
   const fixture = await temporaryDirectory("tent-adopt-");
   initializeFixtureRepository(fixture);
   const workspace = path.join(fixture, "project");
@@ -121,13 +119,13 @@ test("tent new adopts an existing project without touching project files", async
   await fs.writeFile(readme, "# Existing project\n", "utf8");
   await fs.writeFile(agents, "# Existing rules\n", "utf8");
 
-  await runCliOk(workspace, "new", ".");
+  await runCliOk(workspace, "init", ".");
 
   assert.equal(await fs.readFile(readme, "utf8"), "# Existing project\n");
   assert.equal(await fs.readFile(agents, "utf8"), "# Existing rules\n");
   assert.equal(
-    isValidTentIndexMarker(await fs.readFile(path.join(workspace, ".tent", "index.md"), "utf8")),
-    true,
+    await fs.readFile(path.join(workspace, ".tent", ".ignore"), "utf8"),
+    "!*\n/history.sqlite\n/history.sqlite-journal\n/history.sqlite-wal\n/history.sqlite-shm\n",
   );
   assert.equal(await exists(path.join(workspace, ".tent", "types.json")), false);
   assert.equal(await exists(path.join(workspace, ".tent", "temp")), true);
@@ -135,16 +133,17 @@ test("tent new adopts an existing project without touching project files", async
   assert.equal(await exists(path.join(workspace, ".gitignore")), false);
   assert.equal(await exists(path.join(workspace, ".tent", "attachments")), false);
 
-  const repeated = await runCli(workspace, "new", ".");
+  const repeated = await runCli(workspace, "init", ".");
   assert.notEqual(repeated.code, 0);
-  assert.match(repeated.stderr, /already a Tent/);
+  assert.match(repeated.stderr, /already has a \.tent\//);
 });
 
 test("CLI help and version", async () => {
   const help = await runCliOk(repoRoot, "--help");
   assert.match(help.stdout, /tent node/);
-  assert.match(help.stdout, /new <path>/);
-  assert.match(help.stdout, /with its own SQLite history/);
+  assert.match(help.stdout, /tent init \[<path>\]/);
+  const initHelp = await runCliOk(repoRoot, "init", "--help");
+  assert.match(initHelp.stdout, /with its own history/);
 
   const pkg = JSON.parse(await fs.readFile(path.join(repoRoot, "package.json"), "utf8"));
   assert.ok(
@@ -191,42 +190,23 @@ test("packed npm runtime installs current dependencies and only the direct CLI",
   );
   const packageInfo = JSON.parse(packed.stdout)[0];
   const packedPaths = packageInfo.files.map((entry: { path: string }) => entry.path);
-  assert.ok(packedPaths.includes("cli.mjs"));
-  assert.equal(
-    packedPaths.some((file: string) => file.startsWith("ui-dist/")),
-    false,
+  const topLevelPaths = new Set(packedPaths.map((file: string) => file.split("/")[0]));
+  assert.deepEqual([...topLevelPaths].sort(), [
+    "LICENSE",
+    "README.md",
+    "README.zh-CN.md",
+    "THIRD_PARTY_NOTICES.md",
+    "cli.mjs",
+    "docs",
+    "package.json",
+    "view-snapshot.html",
+    "web",
+  ]);
+  assert.deepEqual(
+    packedPaths.filter((file: string) => file.startsWith("docs/")),
+    ["docs/SPEC.md"],
   );
-  assert.equal(packedPaths.includes("service.mjs"), false);
-  assert.equal(packedPaths.includes("mcp.mjs"), false);
-  assert.ok(packedPaths.includes("THIRD_PARTY_NOTICES.md"));
-  assert.equal(
-    packedPaths.includes("third_party/licenses/eventsource-parser-4.1.1-LICENSE"),
-    false,
-  );
-  assert.equal(
-    packedPaths.includes("third_party/licenses/agentclientprotocol-sdk-1.4.0-LICENSE"),
-    false,
-  );
-  for (const license of ["react-aria-components-1.21.0-LICENSE", "libavoid-js-0.4.5-LICENSE"]) {
-    assert.ok(
-      !packedPaths.includes(`third_party/licenses/${license}`),
-      `npm package excludes archived Desktop license ${license}`,
-    );
-  }
-  for (const skill of ["tent-init", "tent-load", "tent-save", "tent-role"])
-    assert.ok(packedPaths.includes(`skills/${skill}/SKILL.md`));
-  assert.equal(
-    packedPaths.some((entry: string) => /tent-init\/vendor\//.test(entry)),
-    false,
-  );
-  assert.ok(packedPaths.includes("skill-resources/scripts/tent.mjs"));
-  for (const reference of ["access", "cards", "roles"])
-    assert.ok(packedPaths.includes(`skill-resources/references/${reference}.md`));
-  assert.equal(
-    packedPaths.some((entry: string) => /^(desktop|src|test|node_modules)\//.test(entry)),
-    false,
-    "public tarball must not contain Desktop/editor or development trees",
-  );
+  assert.ok(packedPaths.includes("web/index.html"));
   const tarball = path.join(packDir, packageInfo.filename);
   const parent = await temporaryDirectory("tent-package-");
   const prefix = path.join(parent, "install");
@@ -255,39 +235,21 @@ test("packed npm runtime installs current dependencies and only the direct CLI",
       await fs.readFile(path.join(installed, "package.json"), "utf8"),
     );
     assert.deepEqual(installedPackage.dependencies ?? {}, expectedDependencies);
+    const version = await runOk(process.execPath, [cli, "version", "--json"], prefix);
+    assert.equal(installedPackage.version, sourcePackage.version);
+    assert.equal(JSON.parse(version.stdout).version, sourcePackage.version);
     initializeFixtureRepository(workspace);
     await fs.writeFile(path.join(workspace, "README.md"), "# keep\n", "utf8");
-    await runOk(process.execPath, [cli, "new", "."], workspace);
+    await runOk(process.execPath, [cli, "init", "."], workspace);
     assert.equal(await fs.readFile(path.join(workspace, "README.md"), "utf8"), "# keep\n");
-    assert.equal(await exists(path.join(workspace, ".tent", "index.md")), true);
+    assert.equal(await exists(path.join(workspace, ".tent", "history.sqlite")), true);
     const help = await runOk(process.execPath, [cli, "--help"], workspace);
     assert.match(help.stdout, /tent node/);
-    const retiredUi = await run(process.execPath, [cli, "ui", "--help"], workspace);
-    assert.equal(retiredUi.code, 1);
-    assert.equal(retiredUi.stdout, "");
-    assert.match(retiredUi.stderr, /^Unknown command: tent ui\n/);
-    assert.doesNotMatch(help.stdout, /\btent ui\b/);
-    assert.doesNotMatch(help.stdout, /new-box|tent migrate\b|--vault/);
-    assert.equal(await exists(path.join(installed, "service.mjs")), false);
+    assert.doesNotMatch(help.stdout, /new-box|tent migrate\b/);
     assert.deepEqual(installedPackage.bin, { tent: "./cli.mjs" });
-    const bundledSkills = await listBundledSkillNames(repoRoot);
-    assert.ok(bundledSkills.length > 0);
-    for (const name of bundledSkills) {
-      assert.equal(await exists(path.join(installed, "skills", name, "SKILL.md")), true);
-    }
-    const skillsRoot = path.join(repoRoot, "skills");
-    for (const entry of await fs.readdir(skillsRoot, { recursive: true })) {
-      if (!(await fs.stat(path.join(skillsRoot, entry))).isFile()) continue;
-      const relative = entry.replaceAll("\\", "/");
-      assert.ok(
-        packedPaths.includes(`skills/${relative}`),
-        `missing packed skill resource: ${relative}`,
-      );
-      assert.deepEqual(
-        await fs.readFile(path.join(installed, "skills", entry)),
-        await fs.readFile(path.join(skillsRoot, entry)),
-      );
-    }
+    await runOk(process.execPath, [cli, "view", "--output", "snapshot.html"], workspace);
+    const snapshot = await fs.readFile(path.join(workspace, "snapshot.html"), "utf8");
+    assert.match(snapshot, /<script id="tent-snapshot" type="application\/json">\{/);
     assert.equal(await exists(path.join(installed, "LICENSE")), true);
     assert.equal(await exists(path.join(installed, "docs", "SPEC.md")), true);
   } finally {

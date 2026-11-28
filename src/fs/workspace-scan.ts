@@ -1,21 +1,17 @@
-import { lstat, open, readFile, realpath, unlink } from "node:fs/promises";
+import { lstat, open, realpath, unlink } from "node:fs/promises";
 import path from "node:path";
 import { isTentWorkspacePath } from "../core/base/material-coverage.js";
-import type { WorkspaceScanRepository } from "../core/check/workspace-scan.js";
-import { MODULE_MAP_THRESHOLDS, type ModuleMapCommit } from "../core/check/module-map.js";
-import type { WorkspaceModuleMapRepository } from "../core/check/workspace-module-map.js";
-import { selectSection } from "../core/base/markdown-section.js";
-import { parseFrontmatter } from "../core/base/frontmatter.js";
-import { readRepositorySources } from "./repository-sources.js";
+import type { WorkspaceScanRepository } from "../core/check/workspace-draft.js";
+import { MODULE_MAP_HISTORY_LIMIT, type ModuleMapCommit } from "../core/check/module-map.js";
 import { repositoryCommand as git } from "./repository-command.js";
 import {
   workspaceDraftReportPath,
   type WorkspaceDraftSummary,
 } from "../core/check/workspace-draft.js";
-import { serializeWorkspaceDraftReport } from "../core/check/workspace-draft-report.js";
+import { workspaceDraftReportLines } from "../core/check/workspace-draft-report.js";
+import { CommandDiagnostic } from "../core/base/validation-message.js";
 
 /**
- * The explicit draft is a new editable file, never a replacement for live collaboration state.
  * The report publishes first, so a draft always has its report; ordinary errors remove only
  * this call's files, and a crash between the two leaves at most the report.
  */
@@ -33,30 +29,54 @@ export async function writeWorkspaceDraft(
     !relative ||
     (!relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative))
   )
-    throw new Error(
-      "Draft must be outside .tent; use a new file in the Workspace scratch directory",
+    throw new CommandDiagnostic(
+      "A draft cannot be inside .tent/.",
+      "name a file elsewhere, such as tent-draft.json",
     );
   const report = workspaceDraftReportPath(filename);
+  const draftPath = path.join(parent, path.basename(filename));
   const files = [
     {
       filename: report,
-      content: serializeWorkspaceDraftReport(summary, { draft: filename, report }),
+      content: workspaceDraftReportLines(summary, { draft: filename, report }),
     },
-    { filename, content: JSON.stringify(batch, null, 2) + "\n" },
+    { filename, content: [JSON.stringify(batch, null, 2) + "\n"] },
   ];
   const created: string[] = [];
   try {
     for (const file of files) {
       const target = path.join(parent, path.basename(file.filename));
-      const handle = await open(target, "wx").catch((error: NodeJS.ErrnoException) => {
+      const handle = await open(target, "wx").catch(async (error: NodeJS.ErrnoException) => {
         if (error.code !== "EEXIST") throw error;
-        throw Object.assign(new Error(`${target} already exists; choose a new --draft file.`), {
-          code: "EEXIST",
-        });
+        const draftExists =
+          file.filename === filename ||
+          (await lstat(draftPath).then(
+            () => true,
+            (cause: NodeJS.ErrnoException) => {
+              if (cause.code !== "ENOENT") throw cause;
+              return false;
+            },
+          ));
+        if (draftExists)
+          throw Object.assign(
+            new CommandDiagnostic(`${draftPath} is already there.`, {
+              args: ["tent", "node", "create", "--draft", draftPath],
+              inWorkspace: true,
+              before: "continue from it with ",
+              after: ", or name a new file",
+            }),
+            { code: "EEXIST" },
+          );
+        throw Object.assign(
+          new CommandDiagnostic(`${target} is already there.`, "name another file for --draft"),
+          {
+            code: "EEXIST",
+          },
+        );
       });
       created.push(target);
       try {
-        await handle.writeFile(file.content, "utf8");
+        for (const chunk of file.content) await handle.writeFile(chunk, "utf8");
       } finally {
         await handle.close();
       }
@@ -96,7 +116,6 @@ export function parseModuleMapGitLog(raw: string): ModuleMapCommit[] {
   return commits;
 }
 
-/** Git queries never refresh the index or create lock, cache, hook or model state. */
 async function readRepositoryFiles(workspaceRoot: string) {
   const root = (await git(workspaceRoot, ["rev-parse", "--show-toplevel"])).trim();
   const prefix = path.relative(root, workspaceRoot).split(path.sep).join("/");
@@ -131,52 +150,28 @@ async function readRepositoryFiles(workspaceRoot: string) {
 export async function readWorkspaceScanRepository(
   workspaceRoot: string,
 ): Promise<WorkspaceScanRepository> {
-  const { head, trackedFiles } = await readRepositoryFiles(workspaceRoot);
-  return {
-    head,
-    trackedFiles,
-    sources: await readRepositorySources(workspaceRoot, trackedFiles, {
-      includeProductManifests: true,
-      classifyText: true,
-    }),
-  };
-}
-
-/** Module history follows the mainline rather than counting merged branches twice. */
-export async function readModuleMapRepository(
-  workspaceRoot: string,
-  options: { includeProductManifests?: boolean } = {},
-): Promise<WorkspaceModuleMapRepository> {
   const { root, head, trackedFiles, workspaceFile } = await readRepositoryFiles(workspaceRoot);
-  const [sources, log] = await Promise.all([
-    readRepositorySources(workspaceRoot, trackedFiles, {
-      includeTests: true,
-      classifyText: true,
-      ...options,
-    }),
-    head
-      ? git(root, [
-          "log",
-          "--first-parent",
-          `-${MODULE_MAP_THRESHOLDS.historyCommitLimit}`,
-          "--format=%x00%H",
-          "-z",
-          "--name-only",
-          "--root",
-          "--no-renames",
-          "--no-show-signature",
-          "--no-ext-diff",
-          "--no-textconv",
-          "--ignore-submodules=none",
-          "--diff-merges=first-parent",
-          head,
-        ])
-      : Promise.resolve(""),
-  ]);
+  const log = head
+    ? await git(root, [
+        "log",
+        "--first-parent",
+        "-" + MODULE_MAP_HISTORY_LIMIT,
+        "--format=%x00%H",
+        "-z",
+        "--name-only",
+        "--min-parents=1",
+        "--no-renames",
+        "--no-show-signature",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=none",
+        "--diff-merges=first-parent",
+        head,
+      ])
+    : "";
   return {
     head,
     trackedFiles,
-    sources,
     commits: parseModuleMapGitLog(log).map((commit) => ({
       ...commit,
       files: commit.files.flatMap((file) => {
@@ -185,27 +180,4 @@ export async function readModuleMapRepository(
       }),
     })),
   };
-}
-
-export async function scanFileKind(
-  filename: string,
-  heading?: string,
-): Promise<"file" | "directory" | undefined> {
-  try {
-    const info = await lstat(filename);
-    if (info.isDirectory()) return "directory";
-    if (!info.isFile()) return;
-    if (heading !== undefined) {
-      const raw = await readFile(filename, "utf8");
-      try {
-        selectSection(parseFrontmatter(raw).body, heading);
-      } catch {
-        return;
-      }
-    }
-    return "file";
-  } catch (error) {
-    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return;
-    throw error;
-  }
 }

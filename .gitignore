@@ -3,6 +3,7 @@ node_modules/
 release/
 output/
 /cli.mjs
+/view-snapshot.html
 /graphify-out/
 *.tgz
 .DS_Store
@@ -12,6 +13,5 @@ Thumbs.db
 
 # Local planning and review material; docs/SPEC.md is the public contract.
 docs/plans/
-.tent/
 /.worktrees/
 /.scratch/

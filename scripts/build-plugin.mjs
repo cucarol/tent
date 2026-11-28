@@ -2,7 +2,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildPluginRuntime } from "../esbuild.config.mjs";
-import { syncVersion } from "./sync-version.mjs";
+import { buildViewSnapshot } from "./build-view-snapshot.mjs";
 import { writeDependencyNotices } from "./dependency-notices.mjs";
 import {
   hostDocuments,
@@ -12,25 +12,28 @@ import {
 } from "./validate-plugin.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const hostManifests = {
+  codex: ".codex-plugin/plugin.json",
+  "claude-code": ".claude-plugin/plugin.json",
+  dsh: "package.json",
+};
 
-/** A fresh distribution contains both hosts; existing deliveries are never overwritten. */
 export async function buildPlugin(outputRoot = path.join(root, "release")) {
   const output = path.resolve(outputRoot);
   const relative = path.relative(root, output);
   if (!/^(?:release|\.scratch)(?:[\\/]|$)/.test(relative) || path.isAbsolute(relative))
     throw new Error("Plugin distribution must be under this checkout's release/ or .scratch/.");
   for (const host of hosts) await validateSourceDocuments(root, host);
-  await syncVersion(root);
   await fs.mkdir(path.dirname(output), { recursive: true });
   await fs.mkdir(output);
   const pkg = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8"));
   const first = path.join(output, hosts[0], "plugins/tent");
   await fs.mkdir(first, { recursive: true });
-  for (const directory of ["skills", "skill-resources"])
+  for (const directory of ["skills", "skill-resources", "web"])
     await fs.cp(path.join(root, directory), path.join(first, directory), { recursive: true });
+  await buildViewSnapshot(root, path.join(first, "view-snapshot.html"));
   await fs.mkdir(path.join(first, "docs"));
-  for (const name of ["SPEC.md", "PLUGIN.md"])
-    await fs.copyFile(path.join(root, "docs", name), path.join(first, "docs", name));
+  await fs.copyFile(path.join(root, "docs/SPEC.md"), path.join(first, "docs/SPEC.md"));
   await fs.copyFile(path.join(root, "LICENSE"), path.join(first, "LICENSE"));
   await writeJson(path.join(first, "package.json"), {
     name: pkg.name,
@@ -48,15 +51,30 @@ export async function buildPlugin(outputRoot = path.join(root, "release")) {
   for (const host of hosts) {
     const bundle = path.join(output, host, "plugins/tent");
     const shell = path.join(root, "plugins", host, "tent");
+    const manifestPath = hostManifests[host];
     await fs.cp(shell, bundle, {
       recursive: true,
-      filter: (source) => !Object.hasOwn(hostDocuments, path.relative(shell, source)),
+      filter: (source) => {
+        const relative = path.relative(shell, source);
+        return (
+          !Object.hasOwn(hostDocuments, relative) &&
+          relative !== "package.json" &&
+          relative !== manifestPath
+        );
+      },
     });
     for (const [name, target] of Object.entries(hostDocuments)) {
       await fs.mkdir(path.dirname(path.join(bundle, target)), { recursive: true });
       await fs.copyFile(path.join(shell, name), path.join(bundle, target));
     }
+    const manifest = JSON.parse(await fs.readFile(path.join(shell, manifestPath), "utf8"));
+    await writeJson(path.join(bundle, manifestPath), {
+      ...manifest,
+      version: pkg.version,
+      ...(host === "dsh" ? { license: pkg.license } : {}),
+    });
     await validateHostPackage(bundle, host);
+    if (host === "dsh") continue;
     const catalogue =
       host === "codex" ? ".agents/plugins/marketplace.json" : ".claude-plugin/marketplace.json";
     const marketplace =

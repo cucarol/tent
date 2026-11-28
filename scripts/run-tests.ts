@@ -7,14 +7,9 @@ import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const INTEGRATION_TEST_FILES = Object.freeze([
-  "test/card-completion.test.ts",
-  "test/card-document.test.ts",
-  "test/card-return.test.ts",
   "test/cli-agent-hooks-help.test.ts",
-  "test/cli-agent-role-routing.test.ts",
   "test/cli-build-identity.test.ts",
-  "test/cli-card.test.ts",
-  "test/cli-decomposition-workflow.test.ts",
+  "test/cli-check-workflow.test.ts",
   "test/cli-entry-junction.test.ts",
   "test/cli-lazy-entry.test.ts",
   "test/cli-material-input.test.ts",
@@ -26,24 +21,17 @@ export const INTEGRATION_TEST_FILES = Object.freeze([
   "test/cli-reader-process.test.ts",
   "test/cli-workflow.test.ts",
   "test/cli-workspace-tools.test.ts",
-  "test/context-phase1.integration.test.ts",
   "test/core-document-history.test.ts",
-  "test/direct-workspace-export.test.ts",
-  "test/docs-move.test.ts",
   "test/file-lock.test.ts",
   "test/history-operations.test.ts",
-  "test/node-move-recovery.test.ts",
+  "test/native-edit-history.integration.test.ts",
   "test/node-native-capture.test.ts",
   "test/node-native-stop-capture.test.ts",
-  "test/node-status.test.ts",
   "test/open-source.test.ts",
   "test/package.test.ts",
   "test/plugin-package.test.ts",
   "test/project-git.test.ts",
   "test/removed-ledger-cli.test.ts",
-  "test/role-card-review.test.ts",
-  "test/role-context.test.ts",
-  "test/role-delete.test.ts",
   "test/root-build-canonical.test.ts",
   "test/sqlite-safety.test.ts",
   "test/stop-hook.test.ts",
@@ -101,6 +89,8 @@ export function selectTestFiles(
 export function sanitizeTestEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env = { ...source };
   if (env.FORCE_COLOR != null && env.NO_COLOR != null) delete env.FORCE_COLOR;
+  // Tests never reach the machine's real sessions; a test that needs cross-agent names a fake one.
+  env.TENT_CROSS_AGENT ??= "";
   return env;
 }
 

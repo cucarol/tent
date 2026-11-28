@@ -11,7 +11,6 @@ import { runNodeCommand } from "../src/cli/node-commands.js";
 import { runWorkspaceCommand } from "../src/cli/workspace-commands.js";
 import { runHookCommand } from "../src/cli/hook.js";
 import { parseFrontmatter, serializeFrontmatter } from "../src/core/base/frontmatter.js";
-import { documentHeader } from "../src/core/graph/node-catalog.js";
 import { captureNativeNodeEdits } from "../src/core/graph/node-native-capture.js";
 
 test("a save during collection is captured by the next command", async (t) => {
@@ -53,14 +52,14 @@ async function fixture(t: TestContext) {
   );
   await initializeFixtureWorkspace(workspace);
   const adapter = openTestFs(path.join(workspace, ".tent"));
-  const env = { fs: adapter, clock: { now: () => new Date().toISOString() }, tentName: "Native" };
+  const env = { fs: adapter };
   await fs.writeFile(path.join(workspace, "input.txt"), "original material");
   const goal = await createNode(env, {
     name: "需求",
     parentPath: "",
     type: "goal",
     body: "Original goal",
-    resource: "../../input.txt",
+    files: ["input.txt"],
   });
   const output = await createNode(env, {
     name: "结果",
@@ -76,72 +75,10 @@ async function fixture(t: TestContext) {
   return { workspace, adapter, goal, output, options, parse };
 }
 
-test("native collection propagates a read failure without taking the lock", async (t) => {
-  const { adapter } = await fixture(t);
-  const file = "需求/结果/结果.md";
-  const head = await adapter.history.currentCommit();
-  const raw = await adapter.readFile(file);
-  const header = adapter.readFrontmatterWithFingerprint.bind(adapter);
-  const lock = adapter.withLock.bind(adapter);
-  let locks = 0;
-  const error = Object.assign(new Error("controlled storage failure"), { code: "EACCES" });
-  adapter.readFrontmatterWithFingerprint = async (path) => {
-    if (path === file) throw error;
-    return header(path);
-  };
-  adapter.withLock = (action) => {
-    locks++;
-    return lock(action);
-  };
-  await assert.rejects(captureNativeNodeEdits(adapter), (caught) => caught === error);
-  assert.equal(locks, 0);
-  assert.equal(await adapter.readFile(file), raw);
-  assert.equal(await adapter.history.currentCommit(), head);
-});
-
-test("native capture skips an unchanged lock and rereads bytes and HEAD after acquiring a needed lock", async (t) => {
-  const { adapter, output } = await fixture(t);
-  const file = "需求/结果/结果.md";
-  const original = await adapter.readFile(file);
-  const withLock = adapter.withLock.bind(adapter);
-  let locks = 0;
-  let beforeCapture: (() => Promise<void>) | undefined;
-  adapter.withLock = (action) =>
-    withLock(async () => {
-      locks++;
-      await beforeCapture?.();
-      return action();
-    });
-  await captureNativeNodeEdits(adapter);
-  assert.equal(locks, 0);
-  await adapter.writeFile(file, original + "\nFirst editor");
-  const latest = original + "\nSecond editor and a newer retained HEAD";
-  let advanced: string | null = null;
-  beforeCapture = async () => {
-    await adapter.writeFile(file, latest);
-    await adapter.history.captureUnlocked([{ path: file, raw: latest }]);
-    advanced = await adapter.history.currentCommit();
-  };
-  const captured = await captureNativeNodeEdits(adapter);
-  assert.equal(locks, 1);
-  assert.equal(await adapter.history.currentCommit(), advanced);
-  assert.equal(captured.catalog?.byId.get(output)?.header, documentHeader(latest));
-  await adapter.writeFile(file, latest + "\nThird editor");
-  const invalid = latest.replace("type: output", "type: unknown");
-  beforeCapture = async () => {
-    await adapter.writeFile(file, invalid);
-  };
-  const rejected = await captureNativeNodeEdits(adapter);
-  assert.equal(locks, 2);
-  assert.ok(rejected.invalidNodes.some((node) => node.path === `.tent/${file}`));
-  assert.equal(await adapter.readFile(file), invalid);
-  assert.equal(await adapter.history.currentCommit(), advanced);
-});
-
 test("valid native metadata retains exact declarations and opaque provenance values", async (t) => {
   const { adapter } = await fixture(t);
   const document = parseFrontmatter(await adapter.readFile("需求/需求.md"));
-  document.data.sources = [{ resource: "../../新材料.txt" }];
+  document.data.files = ["新材料.txt"];
   document.data.provenance = ["opaque", { imported: false }];
   const raw = serializeFrontmatter(document.data, document.body, document.keyOrder);
   await adapter.writeFile("需求/需求.md", raw);
@@ -194,13 +131,13 @@ test("Node history CLI captures pending native saves and retains both exact obse
   const { adapter, output, options, parse } = await fixture(t);
   const file = "需求/结果/结果.md";
   const before = (await adapter.history.currentCommit())!;
-  const first = (await adapter.readFile(file)) + "\nFirst native note.";
+  const first = (await adapter.readFile(file)) + "\nFirst native comment.";
   await adapter.writeFile(file, first);
   parse(await runNodeCommand("history", [output], options));
   const firstHead = (await adapter.history.currentCommit())!;
   assert.notEqual(firstHead, before);
   assert.equal(await adapter.history.read({ commit: firstHead, path: file }), first);
-  const second = first + "\nSecond native note.";
+  const second = first + "\nSecond native comment.";
   await adapter.writeFile(file, second);
   parse(await runNodeCommand("history", [output], options));
   const secondHead = (await adapter.history.currentCommit())!;
@@ -214,8 +151,8 @@ test("Stop captures native Node creation and deletion without rewriting another 
   const { workspace, adapter, goal } = await fixture(t);
   const original = await adapter.readFile("需求/需求.md");
   const created =
-    "---\nid: node-nativehook\ntype: prompt\nprovenance: untouched\n---\nNative hook Node\n";
-  await adapter.writeFile("原生/原生.md", created);
+    "---\nid: node-natv01\ntype: prompt\nprovenance: untouched\n---\nNative hook Node\n";
+  await adapter.writeFile("需求/原生/原生.md", created);
   const stop = async (host: string) => {
     const result = await runHookCommand("stop", ["--host", host], {
       packageRoot: path.resolve("."),
@@ -225,12 +162,18 @@ test("Stop captures native Node creation and deletion without rewriting another 
   };
   await stop("codex");
   const addedHead = (await adapter.history.currentCommit())!;
-  assert.equal(await adapter.history.read({ commit: addedHead, path: "原生/原生.md" }), created);
+  assert.equal(
+    await adapter.history.read({ commit: addedHead, path: "需求/原生/原生.md" }),
+    created,
+  );
   assert.equal(await adapter.readFile("需求/需求.md"), original);
-  await fs.rm(path.join(workspace, ".tent/原生"), { recursive: true });
+  await fs.rm(path.join(workspace, ".tent/需求/原生"), { recursive: true });
   await stop("claude-code");
-  assert.ok((await adapter.history.retainedPaths()).every((file) => file !== "原生/原生.md"));
-  assert.equal(await adapter.history.read({ commit: addedHead, path: "原生/原生.md" }), created);
+  assert.ok((await adapter.history.retainedPaths()).every((file) => file !== "需求/原生/原生.md"));
+  assert.equal(
+    await adapter.history.read({ commit: addedHead, path: "需求/原生/原生.md" }),
+    created,
+  );
   assert.equal(await adapter.readFile("需求/需求.md"), original);
   assert.ok((await adapter.history.nodeVersionPage(goal, 0, 1)).total);
 });

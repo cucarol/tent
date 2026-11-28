@@ -4,22 +4,18 @@ import test from "node:test";
 import { readdir } from "node:fs/promises";
 import { createNode } from "../src/core/graph/ops.js";
 import { serializeFrontmatter } from "../src/core/base/frontmatter.js";
-import { loadTent, nodeNotePath } from "../src/core/store/tree.js";
-import { SystemClock } from "../src/fs/node-fs.js";
+import { loadTent, nodeDocumentPath } from "../src/core/store/tree.js";
 import { makeTent } from "./helpers.js";
 import { editNode, readNodeFile } from "./node-edit.js";
 
 test("Node creation rejects unindexable names before writing and allows nested system basenames", async (t) => {
   const root = await makeTent(t);
   const fs = openTestFs(root);
-  const env = { fs, clock: new SystemClock(), tentName: "test", tentRoot: root };
+  const env = { fs };
   // Write the caches first, so the comparison below sees only product files.
-  await fs.withLock(async () => {});
   const before = await readdir(root, { recursive: true });
-  const orderBefore = (await fs.exists("order.json")) ? await fs.readFile("order.json") : null;
-  for (const parentPath of ["", "prompt"]) {
-    const names = [".gitnotes", ".github", "roles", "cards", "temp", ".tent"];
-    if (!parentPath) names.push("index.md", "settings.json");
+  for (const parentPath of ["", "goal/prompt"]) {
+    const names = [".gitcomments", ".github", "temp", ".tent", "index", "log"];
     for (const name of names) {
       await assert.rejects(
         createNode(env, { parentPath, name, type: "prompt" }),
@@ -28,28 +24,26 @@ test("Node creation rejects unindexable names before writing and allows nested s
     }
   }
   assert.deepEqual(await readdir(root, { recursive: true }), before);
-  assert.equal(
-    (await fs.exists("order.json")) ? await fs.readFile("order.json") : null,
-    orderBefore,
-  );
-  const id = await createNode(env, { parentPath: "prompt", name: "index.md", type: "prompt" });
-  assert.equal((await loadTent(fs)).byId.get(id)?.path, "prompt/index.md");
+  for (const name of ["index.md", "Index", "Log"]) {
+    const id = await createNode(env, { parentPath: "goal/prompt", name, type: "prompt" });
+    assert.equal((await loadTent(fs)).byId.get(id)?.path, "goal/prompt/" + name);
+  }
 });
 
-test("Core loads and extends the typed Node document forest", async (t) => {
+test("Core loads and extends the typed Node tree", async (t) => {
   const root = await makeTent(t);
   const fs = openTestFs(root);
-  const env = { fs, clock: new SystemClock(), tentName: "test", tentRoot: root };
+  const env = { fs };
   const before = await loadTent(fs);
-  assert.equal(before.byId.get("node-p1")?.type, "prompt");
+  assert.equal(before.byId.get("node-0000p1")?.type, "prompt");
 
   const id = await createNode(env, {
-    parentPath: "prompt",
+    parentPath: "goal/prompt",
     name: "new-context",
     type: "prompt",
   });
   const created = (await loadTent(fs)).byId.get(id)!;
-  assert.equal(created.parent?.id, "node-promptzone");
+  assert.equal(created.parent?.id, "node-prompt");
   assert.equal(created.body, "");
   const edit = await readNodeFile(fs, id);
   await editNode(fs, id, { body: " \n\t" });
@@ -59,50 +53,45 @@ test("Core loads and extends the typed Node document forest", async (t) => {
 test("Node creation rejects occupied paths without changing identities, descendants or files", async (t) => {
   const root = await makeTent(t);
   const fs = openTestFs(root);
-  const env = { fs, clock: new SystemClock(), tentName: "test", tentRoot: root };
-  const original = await fs.readFile(nodeNotePath("prompt/表达式任务书"));
-  const orderBefore = (await fs.exists("order.json")) ? await fs.readFile("order.json") : null;
+  const env = { fs };
+  const original = await fs.readFile(nodeDocumentPath("goal/prompt/装车清单"));
   await assert.rejects(
     createNode(env, {
-      parentPath: "prompt",
-      name: "表达式任务书",
+      parentPath: "goal/prompt",
+      name: "装车清单",
       type: "output",
     }),
-    /A sibling Node already uses the name "表达式任务书": node-p1/,
+    /"装车清单" is already the name of node-0000p1 under this goal/,
   );
-  assert.equal(await fs.readFile(nodeNotePath("prompt/表达式任务书")), original);
+  assert.equal(await fs.readFile(nodeDocumentPath("goal/prompt/装车清单")), original);
   const after = await loadTent(fs);
-  assert.equal(after.byId.get("node-p1")?.type, "prompt");
-  assert.equal(after.byId.get("node-p2")?.parent?.id, "node-p1");
+  assert.equal(after.byId.get("node-0000p1")?.type, "prompt");
+  assert.equal(after.byId.get("node-0000p2")?.parent?.id, "node-prompt");
 
-  await fs.mkdir("prompt/occupied");
-  await fs.writeFile("prompt/occupied/keep.txt", "unrelated material");
+  await fs.mkdir("goal/prompt/occupied");
+  await fs.writeFile("goal/prompt/occupied/keep.txt", "unrelated material");
   await assert.rejects(
     createNode(env, {
-      parentPath: "prompt",
+      parentPath: "goal/prompt",
       name: "occupied",
       type: "prompt",
     }),
-    /Node path already exists/,
+    /is already there; Tent never replaces a file/,
   );
-  assert.equal(await fs.readFile("prompt/occupied/keep.txt"), "unrelated material");
-  assert.equal(await fs.exists(nodeNotePath("prompt/occupied")), false);
-  assert.equal(
-    (await fs.exists("order.json")) ? await fs.readFile("order.json") : null,
-    orderBefore,
-  );
+  assert.equal(await fs.readFile("goal/prompt/occupied/keep.txt"), "unrelated material");
+  assert.equal(await fs.exists(nodeDocumentPath("goal/prompt/occupied")), false);
 });
 
 test("Node fallback order uses deterministic code-unit tie breakers", async (t) => {
   const root = await makeTent(t);
   const fs = openTestFs(root);
   await fs.writeFile(
-    nodeNotePath("goal/e\u0301"),
-    serializeFrontmatter({ id: "node-order001", type: "goal" }, "# decomposed\n"),
+    nodeDocumentPath("goal/e\u0301"),
+    serializeFrontmatter({ id: "node-ord001", type: "goal" }, "# decomposed\n"),
   );
   await fs.writeFile(
-    nodeNotePath("goal/é"),
-    serializeFrontmatter({ id: "node-order002", type: "goal" }, "# composed\n"),
+    nodeDocumentPath("goal/é"),
+    serializeFrontmatter({ id: "node-ord002", type: "goal" }, "# composed\n"),
   );
   // APFS treats the two spellings as one name, so only one directory exists there.
   const stored = (await fs.listDir("goal")).filter((e) => e.name.normalize("NFC") === "é");
@@ -111,7 +100,7 @@ test("Node fallback order uses deterministic code-unit tie breakers", async (t) 
     return;
   }
   const names = (await loadTent(fs)).byId
-    .get("node-goalzone")!
+    .get("node-goal00")!
     .children.map((node) => node.name)
     .filter((name) => name === "e\u0301" || name === "é");
   assert.deepEqual(names, ["e\u0301", "é"]);

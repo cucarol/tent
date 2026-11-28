@@ -1,4 +1,3 @@
-/** Render an instant for people without changing its stored or JSON representation. */
 export function formatCliTime(value: string): string {
   const date = new Date(value);
   const pad = (number: number, width = 2) => String(number).padStart(width, "0");

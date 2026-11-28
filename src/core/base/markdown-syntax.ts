@@ -23,7 +23,6 @@ type Span = { start: number; end: number };
 type MarkdownSyntax = {
   length: number;
   links: Array<{ url: string; label?: string; span?: Span }>;
-  mentionExclusions: Span[];
   destinations: Array<{ url: string; span?: Span & { angled: boolean } }>;
   headings: Array<{ start: number; depth: number; text: string }>;
 };
@@ -33,7 +32,6 @@ const syntaxCaches = new AsyncLocalStorage<{
   used: MarkdownSyntaxCache;
 }>();
 
-/** Only syntax is retained; Node identities and destination mappings stay live. */
 export async function withMarkdownSyntaxCache<T>(
   previous: MarkdownSyntaxCache,
   action: () => Promise<T>,
@@ -56,7 +54,6 @@ export function markdownSyntax(body: string): MarkdownSyntax {
   const syntax: MarkdownSyntax = {
     length: body.length,
     links: [],
-    mentionExclusions: [],
     destinations: [],
     headings: tree.children
       .filter((node) => node.type === "heading")
@@ -78,13 +75,6 @@ export function markdownSyntax(body: string): MarkdownSyntax {
       label: labelText(node).replace(/\s+/g, " ").trim() || undefined,
       ...(start !== undefined && end !== undefined ? { span: { start, end } } : {}),
     });
-    return "skip";
-  });
-  walk(tree, (node) => {
-    if (!["link", "linkReference", "definition"].includes(node.type)) return;
-    const start = node.position?.start.offset,
-      end = node.position?.end.offset;
-    if (start !== undefined && end !== undefined) syntax.mentionExclusions.push({ start, end });
     return "skip";
   });
   const candidates = new Set<Link | Definition>();
@@ -114,7 +104,6 @@ function headingText(node: Nodes): string {
   return "children" in node ? node.children.map(headingText).join("") : "";
 }
 
-/** Locate the URL within an AST-confirmed Markdown link/definition. */
 function destinationSpan(body: string, node: Link | Definition) {
   const start = node.position?.start.offset,
     end = node.position?.end.offset;

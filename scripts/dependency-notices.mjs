@@ -1,7 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
-/** Notices for packages actually included by esbuild, including nested dependency versions. */
 export async function writeDependencyNotices(root, output, inputs) {
   const packages = new Set();
   for (const input of inputs) {

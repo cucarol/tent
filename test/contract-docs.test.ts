@@ -13,9 +13,8 @@ async function agentFacingFiles(): Promise<string[]> {
   const files = [
     "plugins/codex/tent/host-hooks.md",
     "plugins/claude-code/tent/host-hooks.md",
-    "plugins/codex/tent/host-role.md",
-    "plugins/claude-code/tent/host-role.md",
-    "skills/tent-init/references/map.md",
+    "plugins/dsh/tent/host-hooks.md",
+    "skills/init/references/map.md",
   ];
   for (const entry of await fs.readdir(path.join(repoRoot, "skills"), { withFileTypes: true }))
     if (entry.isDirectory()) files.push(`skills/${entry.name}/SKILL.md`);
@@ -25,10 +24,10 @@ async function agentFacingFiles(): Promise<string[]> {
 }
 
 test("each host's Agent documents follow official Skill limits and reference depth", async () => {
-  const { validateSourceDocuments } = await import(
+  const { hosts, validateSourceDocuments } = await import(
     new URL("../scripts/validate-plugin.mjs", import.meta.url).href
   );
-  for (const host of ["codex", "claude-code"]) await validateSourceDocuments(repoRoot, host);
+  for (const host of hosts) await validateSourceDocuments(repoRoot, host);
 });
 
 test("Skill validation follows Markdown semantics and rejects actual nested references", async () => {
@@ -64,121 +63,61 @@ test("Skill validation follows Markdown semantics and rejects actual nested refe
   assert.throws(() => validateDocuments(documents), /1024/);
 });
 
-test("Node guidance distinguishes stored document paths from CLI Workspace paths", async () => {
-  const maintenance = flat(await read("skills/tent-save/SKILL.md"));
-  assert.match(
-    maintenance,
-    /`--resource` and `--source` take Workspace-root paths.*Tent stores them relative to the Node file/,
+test("SPEC and Skills use Workspace-root paths and stable Node ids", async () => {
+  const spec = flat(await read("docs/SPEC.md"));
+  assert.ok(
+    spec.includes("Paths start at the Workspace root, in the document and at the CLI alike"),
   );
-  assert.match(maintenance, /Paths are relative to the Node file/);
-  assert.match(maintenance, /docs\/login\.md#Codes/);
-  const access = flat(await read("skill-resources/references/access.md"));
-  assert.doesNotMatch(access, /relative to the Node's own file|Workspace-root path/);
-  const roles = flat(await read("skills/tent-role/SKILL.md"));
-  assert.match(
-    roles,
-    /Point `--source` at the Nodes and files it needs, as a Node id, a Node section such as `node-abc123#Heading`, or a Workspace-root path/,
+  assert.ok(
+    spec.includes(
+      "A Node refers to another with a Markdown link whose target is the id, as `[Sign-in](node-k2m9qa)`. Tent never rewrites a link, and an id written outside a link is plain text.",
+    ),
   );
-  assert.doesNotMatch(roles, /`\.\/docs\/req\.md`|`\/docs\/req\.md`/);
+  const graph = await read("skills/graph/SKILL.md");
+  assert.ok(
+    graph.includes(
+      "Paths start at the Workspace root. Refer to another Node by its id, as `[Sign-in](node-k2m9qa)`.",
+    ),
+  );
+  assert.ok(graph.includes("path.md#Heading"));
+  assert.ok(
+    graph.includes("| A Node id, such as one named in a message | `tent load <node-id>` |"),
+  );
 });
 
-test("PLUGIN.md points to SPEC for results and what the Agent is told", async () => {
-  const spec = flat(await read("docs/SPEC.md"));
-  const plugin = await read("docs/PLUGIN.md");
-  assert.match(spec, /## 4\. Results/);
-  assert.match(spec, /`node create --type output`/);
-  assert.doesNotMatch(
-    spec,
-    /comparison bases|intent basis|changedSince|node confirm|node check|workspace drift|--confirm/,
-  );
-  assert.match(plugin, /SPEC\.md#5-what-the-agent-is-told/);
-  assert.doesNotMatch(plugin, /最近的 goal 祖先提供隐式来源/);
-  assert.doesNotMatch(plugin, /四种同步状态计数/);
-  assert.doesNotMatch(plugin, /按 4 KiB 预算裁剪|待收回结果不省略/);
-});
-
-test("Node guidance keeps the required type names and ordinary metadata without type behavior", async () => {
-  const spec = flat(await read("docs/SPEC.md"));
-  const skill = await read("skills/tent-save/SKILL.md");
-  assert.match(spec, /`type` is required and is exactly `goal`, `prompt` or `output`/);
-  assert.match(spec, /Coverage, reading and writing are the same for every type/);
-  for (const file of ["skills/tent-load/SKILL.md", "skills/tent-save/SKILL.md"])
-    for (const row of ["| `goal` |", "| `prompt` |", "| `output` |"])
-      assert.ok((await read(file)).includes(row), `${file} ${row}`);
-  assert.match(skill, /`goal`, `prompt` or `output`, as above/);
-  for (const field of ["id", "type", "description", "tags", "resource", "sources", "status"])
-    assert.ok(skill.includes(`| \`${field}\` |`), field);
-  for (const file of await agentFacingFiles()) {
-    const text = await read(file);
-    assert.doesNotMatch(text, /\b(?:goal|prompt|output)-(?!id\b)[a-z]+/, file);
+test("Node types and map entries follow the current SPEC and Skills", async () => {
+  const spec = await read("docs/SPEC.md");
+  assert.ok(spec.includes("`type` is exactly `goal`, `prompt` or `output`:"));
+  assert.ok(spec.includes("Coverage does not depend on `type`"));
+  const graph = await read("skills/graph/SKILL.md");
+  for (const row of ["| `goal` |", "| `prompt` |", "| `output` |"])
+    assert.ok(graph.includes(row), row);
+  const map = await read("skills/init/references/map.md");
+  assert.ok(map.includes("An entry has `ref`, `name`, `type`, `parent`, `files` and `body`."));
+  assert.ok(map.includes("It has no `parent`."));
+  for (const file of await agentFacingFiles())
     assert.doesNotMatch(
-      text,
-      /tent node (?:get|list|read-many|search|relations|tags|append|write|write-many|link-output)(?:[ \`]|$)/,
+      await read(file),
+      /tent node (?:get|list|read-many|search|relations|tags|append|write|write-many|link-output)(?:[ `]|$)/,
       file,
     );
-  }
 });
 
-test("Stop and host guidance use file pointers without rule inheritance or ownership", async () => {
+test("Stop and the comment package present the SPEC's exact text", async () => {
   const spec = await read("docs/SPEC.md");
-  const notice =
-    "Files changed this turn are covered by these Tent Nodes:\n- <name> (<type>): <absolute path>\n\nCorrect each against what it records: a goal against what the user wants now, a prompt against the decisions made, an output against the workspace. Record anything lasting the turn settled. Leave a Node that still matches as it is, and if nothing changed say nothing about Tent: a check that changed nothing is noise to the user.";
-  assert.ok(spec.includes(notice));
-  assert.ok(spec.includes("These Tent Node files have problems:\n- <absolute path>: <problem>"));
-  for (const host of ["codex", "claude-code"])
-    assert.ok(
-      (await read(`plugins/${host}/tent/host-hooks.md`)).includes(
-        "Files changed this turn are covered by these Tent Nodes:",
-      ),
+  const blocks = (from: string, to: string) => {
+    const start = spec.indexOf(from);
+    const section = spec.slice(start, spec.indexOf(to, start));
+    return [...section.matchAll(/^```text\r?\n([\s\S]+?)\r?\n```/gm)].map((match) =>
+      match[1]!.replaceAll("\r\n", "\n"),
     );
-  const hooks = spec.slice(spec.indexOf("### Hooks"), spec.indexOf("## 6."));
-  assert.match(hooks, /Both plugins register only Stop/);
-  assert.doesNotMatch(hooks, /SessionStart|UserPromptSubmit|PostToolUse|1600|8 KiB/);
-  const plugin = flat(await read("docs/PLUGIN.md"));
-  assert.match(plugin, /没有 `track` 或代码所有权，覆盖也不按 type 继承规则/);
-  assert.match(plugin, /\[Codex Hooks\]\(https:\/\/learn\.chatgpt\.com\/docs\/hooks\)/);
-});
-
-test("Card contract gives delivery state one completion source independent of goal progress", async () => {
-  const spec = flat(await read("docs/SPEC.md"));
-  assert.match(spec, /returnTo/);
-  assert.match(spec, /`pending`.*`consumed`.*`returned`.*`closed`/);
-  assert.match(
-    spec,
-    /Without `returnTo`, consumed means complete; with it, returned means complete/,
+  };
+  const { formatStopProblems } = await import("../src/core/return/stop-coverage.js");
+  const { formatCommentsBlock } = await import("../src/core/comments/user-comments.js");
+  const problems = [{ path: "<absolute path>", problem: "<problem>" }];
+  assert.deepEqual(blocks("### Stop", "## 6. Mapping a project"), [formatStopProblems(problems)]);
+  const comments = blocks("## 8. The page", "## 9.").find((block) =>
+    block.startsWith("The user left these comments"),
   );
-  assert.match(
-    spec,
-    /A Card shows delivery state only: no progress, goal counts or output lists are derived from it/,
-  );
-  assert.doesNotMatch(
-    spec,
-    /progress is `needs-review`|progress is `received-no-output`|`progress: null`/,
-  );
-  const plugin = flat(await read("docs/PLUGIN.md"));
-  assert.match(plugin, /`pending`.*`consumed`.*`returned`.*`closed`/);
-  assert.match(plugin, /`card return <id> --role <role-id> --result TEXT`/);
-  assert.doesNotMatch(
-    plugin,
-    /received-no-output|needs-review|has-output|goalCount|totalGoalCount/,
-  );
-});
-
-test("SPEC records the Node name, rename rollback, check and Card warning contracts", async () => {
-  const spec = flat(await read("docs/SPEC.md"));
-  assert.match(spec, /Names must be valid Windows file names on every platform/);
-  assert.match(
-    spec,
-    /`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, `COM¹`–`COM³` and `LPT¹`–`LPT³`, with or without an extension/,
-  );
-  assert.match(
-    spec,
-    /C0 control characters \(U\+0000–U\+001F\), DEL \(U\+007F\), U\+2028, U\+2029 and the reserved device names/,
-  );
-  // The CLI reports a rejected name; the rule lives in SPEC and the maintainer guide.
-  const plugin = flat(await read("docs/PLUGIN.md"));
-  assert.match(plugin, /`COM1`–`COM9`、`LPT1`–`LPT9`、`COM¹`–`COM³`、`LPT¹`–`LPT³`/);
-  assert.match(spec, /settles an interrupted write to all old or all new before it reads anything/);
-  assert.match(spec, /Node files that disagree with retained history \(`node-git-mismatch`\)/);
-  assert.match(spec, /`card create` warns, without changing what it stores/);
+  assert.equal(formatCommentsBlock(["<comment>", "<comment>"]), comments);
 });

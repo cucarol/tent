@@ -1,14 +1,10 @@
 import { openTestFs, removeTestFixture } from "./node-fs.js";
 import { testScratchRoot } from "./scratch.js";
-import { readWorkspaceSettings } from "../src/core/workspace/workspace-settings.js";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { initializeFixtureWorkspace } from "./scratch.js";
-import { renameNode, deleteNode } from "../src/core/graph/ops.js";
-import { withTentMutation } from "../src/core/store/adapter.js";
-import { runNodeCommand } from "../src/cli/node-commands.js";
 import { parseFrontmatter } from "../src/core/base/frontmatter.js";
 import { editNode, readNodeFile } from "./node-edit.js";
 import { readNodeVersion } from "../src/core/read/node-version.js";
@@ -25,90 +21,48 @@ async function fixture(t: TestContext) {
   });
   const systemRoot = path.join(workspace, ".tent"),
     adapter = openTestFs(systemRoot);
-  const { workspaceId: savedId } = await readWorkspaceSettings(adapter),
-    workspaceId = savedId!;
   const mount = {
     systemRoot,
     env: {
       fs: adapter,
-      tentRoot: systemRoot,
-      tentName: "history",
-      clock: { now: () => new Date().toISOString() },
     },
   };
   // Editor-written files are deliberately outside a Tent mutation.
-  await adapter.writeFile("A/A.md", "---\nid: node-alpha\ntype: prompt\n---\nOriginal A\n");
-  await adapter.writeFile("B/B.md", "---\nid: node-bravo\ntype: prompt\n---\nUnobserved B\n");
-  return { root, workspace, workspaceId, mount, adapter };
+  await adapter.writeFile("Top/Top.md", "---\nid: node-top000\ntype: goal\n---\n");
+  await adapter.writeFile("Top/A/A.md", "---\nid: node-alpha0\ntype: prompt\n---\nOriginal A\n");
+  await adapter.writeFile("Top/B/B.md", "---\nid: node-bravo0\ntype: prompt\n---\nUnobserved B\n");
+  return { root, workspace, mount, adapter };
 }
 
-test("public archive retains its event and deprecated document bytes", async (t) => {
-  const h = await fixture(t),
-    { adapter, workspace } = h;
-  const archived = await runNodeCommand("archive", ["node-alpha"], { workspace, json: true });
-  assert.equal(archived.exitCode, 0, archived.stderr);
-  const result = JSON.parse(archived.stdout);
-  assert.match(result.commit, /^[a-f0-9]{40,64}$/);
-  const edit = await readNodeFile(adapter, "node-alpha");
-  assert.equal(edit.status, "deprecated");
-  assert.equal(edit.body, "Original A\n");
-  assert.equal(await adapter.history.read({ commit: result.commit, path: "A/A.md" }), edit.raw);
-});
-
-test("Core material edits retain exact history and reject invalid source shapes before saving", async (t) => {
+test("Core history retains the last valid version when a native files edit is invalid", async (t) => {
   const h = await fixture(t),
     { adapter } = h;
-  const sources = [
-    { resource: "../B/B.md", title: "first", custom: [2, 1] },
-    { resource: "user interviews" },
-    { resource: "../B/B.md", title: "second" },
-  ];
-  const saved = await editNode(adapter, "node-alpha", {
-    frontmatter: { resource: "../../src/main.ts", sources },
-  });
-  assert.deepEqual(parseFrontmatter(saved.raw).data.sources, sources);
-  assert.equal(parseFrontmatter(saved.raw).data.resource, "../../src/main.ts");
-  const raw = await adapter.readFile("A/A.md");
+  const files = ["src/main.ts", "design/comment.md#Decision", "examples/"];
+  const saved = await editNode(adapter, "node-alpha0", { frontmatter: { files } });
+  assert.deepEqual(parseFrontmatter(saved.raw).data.files, files);
+  const raw = await adapter.readFile("Top/A/A.md");
   assert.ok(saved.version);
   assert.equal(await adapter.history.read(saved.version), raw);
   const head = await adapter.history.currentCommit();
-  for (const frontmatter of [
-    { resource: 42 },
-    { sources: [{ title: "missing" }] },
-    { sources: "wrong" },
-  ]) {
-    await assert.rejects(editNode(adapter, "node-alpha", { frontmatter }));
-    assert.equal(await adapter.readFile("A/A.md"), raw);
+  for (const frontmatter of [{ files: 42 }, { files: [{}] }, { files: ["../outside.md"] }]) {
+    await assert.rejects(editNode(adapter, "node-alpha0", { frontmatter }));
+    const invalid = await adapter.readFile("Top/A/A.md");
+    assert.deepEqual(parseFrontmatter(invalid).data.files, frontmatter.files);
     assert.equal(await adapter.history.currentCommit(), head);
+    await adapter.writeFile("Top/A/A.md", raw);
+    const restored = await readNodeFile(adapter, "node-alpha0", { capture: true });
+    assert.deepEqual(restored.version, saved.version);
   }
-  await editNode(adapter, "node-alpha", {
-    frontmatter: { sources },
-  });
   assert.equal(await adapter.history.currentCommit(), head);
-  await renameNode(h.mount.env, "node-bravo", "New");
-  const next = parseFrontmatter(await adapter.readFile("A/A.md"));
-  assert.deepEqual(
-    next.data.sources,
-    sources.map((source) =>
-      source.resource === "../B/B.md" ? { ...source, resource: "../New/New.md" } : source,
-    ),
-  );
-  assert.equal((await readNodeVersion(adapter, "node-alpha", saved.version)).text, raw);
+  assert.equal((await readNodeVersion(adapter, "node-alpha0", saved.version)).text, raw);
 });
 
-test("batch writes share a commit and history failures never report a successful save", async (t) => {
+test("history failures leave native edits for the next capture", async (t) => {
   const h = await fixture(t),
     { adapter } = h;
-  // New identities in one operation have one history commit.
-  await withTentMutation(adapter, async () => {
-    await adapter.writeFile("C/C.md", "---\nid: node-charlie\n---\nC");
-    await adapter.writeFile("D/D.md", "---\nid: node-delta\n---\nD");
-  });
-  assert.equal(String((await adapter.history.changesInRange()).length), "1");
-  assert.equal((await adapter.history.retainedPaths()).join("\n"), "C/C.md\nD/D.md");
-  const original = await readNodeFile(adapter, "node-alpha");
-  const capture = adapter.history.captureUnlocked.bind(adapter.history);
-  adapter.history.captureUnlocked = async (changes, metadata) => {
+  const original = await readNodeFile(adapter, "node-alpha0");
+  const capture = adapter.history.capture.bind(adapter.history);
+  adapter.history.capture = async (changes, metadata) => {
     if (changes.some((c) => c.raw?.includes("Capture failure")))
       throw new Error("injected history failure");
     return capture(changes, metadata);
@@ -119,31 +73,17 @@ test("batch writes share a commit and history failures never report a successful
     }),
     /injected history failure/,
   );
-  adapter.history.captureUnlocked = capture;
-  assert.match(await adapter.readFile("A/A.md"), /Capture failure/);
+  adapter.history.capture = capture;
+  assert.match(await adapter.readFile("Top/A/A.md"), /Capture failure/);
   const retry = await readNodeFile(adapter, original.nodeId, { capture: true });
   assert.ok(retry.version);
   assert.match(retry.raw, /Capture failure/);
-  assert.equal(await adapter.history.read(retry.version), retry.raw);
-  // An unpublished deletion rolls back with the durable transaction.
-  const write = adapter.writeFile.bind(adapter);
-  adapter.writeFile = async (file, raw) => {
-    if (file === "order.json") throw new Error("interrupted delete");
-    return write(file, raw);
-  };
-  await assert.rejects(deleteNode(h.mount.env, original.nodeId), /interrupted delete/);
-  adapter.writeFile = write;
-  await withTentMutation(adapter, async () => {});
-  assert.ok((await adapter.history.retainedPaths()).join("\n").includes("A/A.md"));
-  assert.equal(await adapter.readFile("A/A.md"), retry.raw);
-  await deleteNode(h.mount.env, original.nodeId);
-  assert.ok(!(await adapter.history.retainedPaths()).join("\n").includes("A/A.md"));
   assert.equal(await adapter.history.read(retry.version), retry.raw);
 });
 
 test("material declarations and opaque metadata retain exact Node history without reading project bytes", async (t) => {
   const { adapter } = await fixture(t);
-  const original = await readNodeFile(adapter, "node-alpha");
+  const original = await readNodeFile(adapter, "node-alpha0");
   const generated = { imported: ["opaque", false], by: "not an actor", at: "not a timestamp" };
   const provenance = { arbitrary: ["leave", 17, false] };
   const readFile = adapter.readFile.bind(adapter);
@@ -153,7 +93,7 @@ test("material declarations and opaque metadata retain exact Node history withou
     return readFile(file);
   };
   const saved = await editNode(adapter, original.nodeId, {
-    frontmatter: { resource: "../../not-present.txt", generated, provenance },
+    frontmatter: { files: ["not-present.txt"], generated, provenance },
   });
   assert.equal(parseFrontmatter(saved.raw).body, original.body);
   assert.deepEqual(parseFrontmatter(saved.raw).data.generated, generated);
@@ -168,47 +108,8 @@ test("material declarations and opaque metadata retain exact Node history withou
     body: "Changed body",
   });
   assert.deepEqual(parseFrontmatter(changed.raw).data.provenance, provenance);
-  assert.equal(parseFrontmatter(changed.raw).data.resource, "../../not-present.txt");
+  assert.deepEqual(parseFrontmatter(changed.raw).data.files, ["not-present.txt"]);
   adapter.readFile = readFile;
-});
-
-test("public rename rejects YAML aliases before changing unknown metadata or moving files", async (t) => {
-  const h = await fixture(t);
-  await readNodeFile(h.adapter, "node-alpha", { capture: true });
-  for (const custom of ["custom: *items", "custom:\n  nested: *items"]) {
-    const raw = `---\nid: node-bravo\ntype: prompt\nsources: &items\n  - resource: /A/A.md\n    title: evidence\n${custom}\n---\nOriginal body\n`;
-    await h.adapter.writeFile("B/B.md", raw);
-    const before = await h.adapter.readFile("A/A.md"),
-      head = await h.adapter.history.currentCommit();
-    await assert.rejects(renameNode(h.mount.env, "node-alpha", "Moved"), /alias/i);
-    assert.equal(await h.adapter.readFile("A/A.md"), before);
-    assert.equal(await h.adapter.readFile("B/B.md"), raw);
-    assert.equal(await h.adapter.exists("Moved"), false);
-    assert.equal(await h.adapter.history.currentCommit(), head);
-  }
-});
-
-test("binary write, move and remove first file the bytes on disk in history", async (t) => {
-  for (const operation of ["binary", "move", "remove"] as const) {
-    const h = await fixture(t),
-      { adapter } = h;
-    const raw = `---\nid: node-alpha\ntype: prompt\n---\nHand edit before ${operation}\n`;
-    await fs.writeFile(path.join(h.mount.systemRoot, "A/A.md"), raw);
-    const capture = adapter.history.captureUnlocked.bind(adapter.history);
-    let filed = false;
-    adapter.history.captureUnlocked = async (changes, metadata) => {
-      filed ||= changes.some((c) => c.path === "A/A.md" && c.raw === raw);
-      return capture(changes, metadata);
-    };
-    await withTentMutation(adapter, async () => {
-      if (operation === "binary")
-        await adapter.writeBinary("A/A.md", Buffer.from(raw + "MODEL_EDIT"));
-      if (operation === "move") await adapter.move("A", "Moved");
-      if (operation === "remove") await adapter.remove("A");
-    });
-    adapter.history.captureUnlocked = capture;
-    assert.equal(filed, true, operation);
-  }
 });
 
 test("same-value metadata saves capture exact editor bytes with no document writes", async (t) => {
@@ -217,30 +118,30 @@ test("same-value metadata saves capture exact editor bytes with no document writ
   const write = adapter.writeFile.bind(adapter);
   let documentWrites = 0;
   adapter.writeFile = async (file, raw) => {
-    if (file === "A/A.md") documentWrites++;
+    if (file === "Top/A/A.md") documentWrites++;
     return write(file, raw);
   };
   const saves = [
     { method: "type", frontmatter: { type: "prompt" } },
-    { method: "tags", frontmatter: { tags: ["keep"] } },
-    { method: "status", frontmatter: { status: "stable" } },
+    { method: "files", frontmatter: { files: ["src/main.ts"] } },
+    { method: "metadata", frontmatter: { extra: { stable: true } } },
   ];
   for (const save of saves) {
-    const raw = `\uFEFF---\r\nid: node-alpha\r\ntype: prompt # keep comment\r\ntags: [keep]\r\nstatus: stable\r\n---\r\nEditor ${save.method}\r\n`;
-    await fs.writeFile(path.join(h.mount.systemRoot, "A/A.md"), raw);
-    const send = () => editNode(adapter, "node-alpha", { frontmatter: save.frontmatter });
+    const raw = `\uFEFF---\r\nid: node-alpha0\r\ntype: prompt # keep comment\r\nfiles: [src/main.ts]\r\nextra: {stable: true}\r\n---\r\nEditor ${save.method}\r\n`;
+    await fs.writeFile(path.join(h.mount.systemRoot, "Top/A/A.md"), raw);
+    const send = () => editNode(adapter, "node-alpha0", { frontmatter: save.frontmatter });
     const saved = await send();
     assert.ok(saved.version);
     assert.equal(await adapter.history.read(saved.version), raw, save.method);
     const head = await adapter.history.currentCommit();
     await send();
     assert.equal(await adapter.history.currentCommit(), head, save.method);
-    assert.equal(await adapter.readFile("A/A.md"), raw, save.method);
+    assert.equal(await adapter.readFile("Top/A/A.md"), raw, save.method);
   }
   assert.equal(documentWrites, 0);
-  const changed = await editNode(adapter, "node-alpha", {
+  const changed = await editNode(adapter, "node-alpha0", {
     frontmatter: { type: "output" },
   });
   assert.ok(changed.version);
-  assert.equal(await adapter.history.read(changed.version), await adapter.readFile("A/A.md"));
+  assert.equal(await adapter.history.read(changed.version), await adapter.readFile("Top/A/A.md"));
 });

@@ -10,7 +10,7 @@ import * as path from "node:path";
 import { test, type TestContext } from "node:test";
 import { parseFrontmatter, serializeFrontmatter } from "../src/core/base/frontmatter.js";
 import { scaffoldInWorkspace } from "./scaffold.js";
-import { loadTent, nodeNotePath } from "../src/core/store/tree.js";
+import { loadTent, nodeDocumentPath } from "../src/core/store/tree.js";
 import { NodeFs } from "../src/fs/node-fs.js";
 import { editNode, readNodeFile } from "./node-edit.js";
 
@@ -21,14 +21,14 @@ async function makeSystemRoot(t: TestContext): Promise<{ systemFs: NodeFs }> {
   );
   await scaffoldInWorkspace(workspace, {
     name: "rel-core",
-    nodes: [{ name: "Alpha", type: "prompt", body: "# Alpha\n" }],
+    nodes: [{ name: "Alpha", type: "goal", body: "# Alpha\n" }],
   });
   return { systemFs: openTestFs(path.join(workspace, ".tent")) };
 }
 
 async function plantLegacyRelations(systemFs: NodeFs, nodePath: string): Promise<unknown[]> {
-  const notePath = nodeNotePath(nodePath);
-  const raw = await systemFs.readFile(notePath);
+  const documentPath = nodeDocumentPath(nodePath);
+  const raw = await systemFs.readFile(documentPath);
   const parsed = parseFrontmatter(raw);
   const relations = [
     {
@@ -47,7 +47,7 @@ async function plantLegacyRelations(systemFs: NodeFs, nodePath: string): Promise
   ];
   parsed.data.relations = relations;
   await systemFs.writeFile(
-    notePath,
+    documentPath,
     serializeFrontmatter(parsed.data, parsed.body, parsed.keyOrder),
   );
   return relations;
@@ -70,7 +70,7 @@ relations:
   assert.deepEqual(reparsed.data.relations, parsed.data.relations);
 });
 
-test("loadTent keeps legacy relations only on raw frontmatter", async (t) => {
+test("loadTent ignores legacy relations and leaves the document unchanged", async (t) => {
   const { systemFs } = await makeSystemRoot(t);
   let tent = await loadTent(systemFs);
   const alpha = [...tent.byId.values()].find((node) => node.name === "Alpha")!;
@@ -79,7 +79,7 @@ test("loadTent keeps legacy relations only on raw frontmatter", async (t) => {
   tent = await loadTent(systemFs);
   const loaded = tent.byId.get(alpha.id)!;
   assert.equal(Object.prototype.hasOwnProperty.call(loaded, "relations"), false);
-  assert.deepEqual(loaded.fm.relations, expected);
+  assert.deepEqual((await readNodeFile(systemFs, alpha.id)).frontmatter.relations, expected);
 });
 
 test("ordinary body and property writes preserve legacy relations bytes", async (t) => {
@@ -95,7 +95,7 @@ test("ordinary body and property writes preserve legacy relations bytes", async 
     frontmatter: { custom: "value" },
   });
 
-  const afterRaw = await systemFs.readFile(nodeNotePath(alpha.path));
+  const afterRaw = await systemFs.readFile(nodeDocumentPath(alpha.path));
   const after = parseFrontmatter(afterRaw);
   assert.deepEqual(after.data.relations, expected);
   assert.equal(after.data.custom, "value");

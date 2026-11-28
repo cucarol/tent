@@ -4,8 +4,8 @@ import * as path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isBuiltin } from "node:module";
-import { syncVersion } from "./scripts/sync-version.mjs";
 import { buildIdentity } from "./scripts/build-identity.mjs";
+import { buildViewSnapshot } from "./scripts/build-view-snapshot.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -108,6 +108,7 @@ export async function buildPluginRuntime(buildRoot, outputRoot) {
   for (const [artifact, entry] of [
     ["cli", "src/cli/tent.ts"],
     ["turn-hook", "src/cli/turn-hook-entry.ts"],
+    ["start-hook", "src/cli/start-hook.ts"],
   ]) {
     const result = await esbuild.build({
       ...canonicalBuildOptions(buildRoot),
@@ -139,33 +140,25 @@ export async function buildPluginRuntime(buildRoot, outputRoot) {
         throw new Error(`Plugin has external runtime imports: ${JSON.stringify(unbundled)}`);
     }
   }
-  await assertCanonicalRootArtifacts(outputRoot, ["cli.mjs", "turn-hook.mjs"]);
+  await assertCanonicalRootArtifacts(outputRoot, ["cli.mjs", "turn-hook.mjs", "start-hook.mjs"]);
   return [...inputs].sort();
 }
 
-export async function build(buildRoot = root, production = false) {
-  await syncVersion(buildRoot);
+export async function build(buildRoot = root) {
+  await buildViewSnapshot(buildRoot, path.join(buildRoot, "view-snapshot.html"));
   const bundles = rootBundleOptions(buildRoot);
-  if (production) {
-    for (const bundle of bundles) {
-      const result = await esbuild.build(bundle.options);
-      assertCanonicalMetafile(bundle.label, result.metafile);
-    }
-    await assertCanonicalRootArtifacts(
-      buildRoot,
-      bundles.map((bundle) => bundle.artifact),
-    );
-    return;
-  }
-
   for (const bundle of bundles) {
-    const context = await esbuild.context(bundle.options);
-    await context.watch();
+    const result = await esbuild.build(bundle.options);
+    assertCanonicalMetafile(bundle.label, result.metafile);
   }
+  await assertCanonicalRootArtifacts(
+    buildRoot,
+    bundles.map((bundle) => bundle.artifact),
+  );
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  build(root, process.argv[2] === "production").catch((error) => {
+  build().catch((error) => {
     console.error(error);
     process.exit(1);
   });

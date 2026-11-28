@@ -40,7 +40,6 @@ const scopes = new AsyncLocalStorage<ReadScope>();
 // Bump when what an entry means changes.
 const cacheSchema = 3;
 
-/** The scope belongs to one request; nested inspections reuse it, parallel requests do not. */
 export async function withFileReadScope<T>(action: () => Promise<T>): Promise<T> {
   if (scopes.getStore()) return action();
   const scope: ReadScope = { values: new Map(), stores: new Map() };
@@ -70,9 +69,6 @@ export async function withFileReadScope<T>(action: () => Promise<T>): Promise<T>
 }
 export function hasFileReadScope(): boolean {
   return scopes.getStore() !== undefined;
-}
-export function withoutFileReadScope<T>(action: () => Promise<T>): Promise<T> {
-  return scopes.exit(action);
 }
 export function scopedRead<T>(key: string, read: () => Promise<T>): Promise<T> {
   const scope = scopes.getStore();

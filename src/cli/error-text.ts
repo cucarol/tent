@@ -1,91 +1,37 @@
-import { validationIssueText } from "../core/base/validation-message.js";
+import {
+  CommandDiagnostic,
+  shellWord,
+  validationIssueText,
+} from "../core/base/validation-message.js";
 
 export type ErrorContext = {
-  target?: { kind: "node" | "card" | "role"; id: string };
-  json?: boolean;
   workspace?: string;
-  workspaceRoot?: string;
-  outputResource?: string;
-  details?: unknown;
 };
 
 export function unknownCommandError(command: string, sub: string, commands: readonly string[]) {
-  return new Error(`Unknown command: ${command} ${sub}\nCommands: ${commands.join(" ")}`);
+  return new CommandDiagnostic(
+    `Unknown command: ${command} ${sub}\nCommands: ${commands.join(" ")}`,
+    { args: [...command.split(" "), "--help"] },
+  );
 }
 
-/** Keep the diagnostic, then give one safe, copyable inspection/help command. */
 export function cliErrorText(error: unknown, command: string, context: ErrorContext = {}): string {
+  if (error instanceof CommandDiagnostic) {
+    const { message, next } = error;
+    if (!next) return message;
+    if (typeof next === "string") return `${message}\nNext: ${next}`;
+    const args = [...next.args];
+    if (next.inWorkspace && context.workspace) args.push("--workspace", context.workspace);
+    return `${message}\nNext: ${next.before ?? ""}${args.map(shellWord).join(" ")}${next.after ?? ""}`;
+  }
   const issues = validationIssueText(error);
-  let message =
+  const message =
     issues !== undefined
       ? `${command}: ${issues}`
       : error instanceof Error
         ? error.message
         : String(error);
-  const target = context.target;
-  const showDetails = Boolean(context.details);
-  const missingNode = /^(?:Parent )?Node not found: (node-[a-z0-9]+)\.?$/i.exec(message)?.[1];
-  const missingRole = /^Role not found: (role-[a-z0-9]+)\.?$/i.exec(message)?.[1];
-  const unavailableRole = /^Role unavailable: (role-[a-z0-9]+): ([\s\S]*)$/i.exec(message);
-  const fileError = error as NodeJS.ErrnoException | undefined;
-  const missingPath = fileError?.path?.replaceAll("\\", "/");
-  const missingCard =
-    target?.kind === "card" &&
-    fileError?.code === "ENOENT" &&
-    (missingPath?.endsWith(`/cards/${target.id}.md`) || missingPath?.endsWith("/cards"));
-  const existing =
-    /Node id already exists: (node-[a-z0-9]+)/i.exec(message)?.[1] ??
-    (/^A sibling Node already uses the name /.test(message)
-      ? /: (node-[a-z0-9]+)\.$/i.exec(message)?.[1]
-      : undefined);
-  let next = [...command.split(" ").slice(0, 3), "--help"];
-  if (/^Unknown command: tent (?:node|card|role|workspace) /.test(message))
-    next = [...command.split(" ").slice(0, 2), "--help"];
-  else if (existing) next = ["tent", "node", "history", existing];
-  else if (missingRole || unavailableRole || /^target Role.*missing/i.test(message)) {
-    if (missingRole) message = `Role not found: ${missingRole}.`;
-    else if (unavailableRole) {
-      const [, roleId, reason] = unavailableRole;
-      message = /\bENOENT\b/.test(reason!)
-        ? `Role not found: ${roleId}.`
-        : reason === "Error: Role is not current"
-          ? `Role ${roleId} is deprecated.`
-          : message;
-    }
-    next = ["tent", "role", "--help"];
-  } else if (missingNode) {
-    message = `Node not found: ${missingNode}.`;
-    next = ["tent", "workspace", "check"];
-  } else if (missingCard) {
-    message = `Card not found: ${target!.id}.`;
-    next = ["tent", "card", "list"];
-  } else if (
-    // A batch ref is the caller's own word; it must not pick the next command.
-    /changed|reread|another Role|addressed to|lock.*busy|waiting.*seconds/i.test(
-      message.replace(/^Batch item @[A-Za-z][\w-]*: /, ""),
-    )
-  ) {
-    if (target?.kind === "node") next = ["tent", "node", "history", target.id];
-    else if (target?.kind === "card") next = ["tent", "card", "list"];
-    else next = ["tent", "workspace", "check"];
-  }
+  const next = [...command.split(" ").slice(0, 3), "--help"];
   if (context.workspace) next.push("--workspace", context.workspace);
-  const comment =
-    /^tent node create(?: |$)/.test(command) &&
-    message === "Node type must be goal, prompt or output."
-      ? "  # words like decision or evidence go in --tags"
-      : "";
-  return [
-    message,
-    ...(showDetails ? [JSON.stringify(context.details)] : []),
-    `Next: ${next.map(shellWord).join(" ")}${comment}`,
-  ].join("\n");
-}
-
-function shellWord(value: string): string {
-  if (/^[a-z0-9_./:\\-]+$/i.test(value) && (process.platform === "win32" || !value.includes("\\")))
-    return value;
-  return process.platform === "win32"
-    ? `'${value.replaceAll("'", "''")}'`
-    : `'${value.replaceAll("'", `'"'"'`)}'`;
+  return [message, `Next: ${next.map(shellWord).join(" ")}`].join("\n");
 }

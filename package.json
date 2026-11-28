@@ -1,6 +1,6 @@
 {
   "name": "vibe-tent",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "A context graph for your project: what you decided, and what came of it.",
   "type": "module",
   "bin": {
@@ -8,25 +8,17 @@
   },
   "files": [
     "cli.mjs",
-    "manifest.json",
-    "skills/",
-    "skill-resources/",
-    "scripts/okf-check.mjs",
-    "docs/upstream/okf-SPEC.md",
-    "docs/upstream/okf-LICENSE.md",
+    "view-snapshot.html",
+    "web/",
     "docs/SPEC.md",
-    "docs/PLUGIN.md",
     "README.md",
     "README.zh-CN.md",
-    "CONTRIBUTING.md",
-    "SECURITY.md",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
     "plugin:build": "node scripts/build-plugin.mjs",
-    "build": "node esbuild.config.mjs production",
-    "dev": "node esbuild.config.mjs",
+    "build": "node esbuild.config.mjs",
     "test": "node --import tsx scripts/run-tests.ts full",
     "test:fast": "node --import tsx scripts/run-tests.ts fast",
     "test:integration": "node --import tsx scripts/run-tests.ts integration",
@@ -35,9 +27,8 @@
     "format:check": "prettier --check \"{src,test,scripts}/**/*.{ts,mjs}\" esbuild.config.mjs",
     "security:audit": "npm audit --omit=dev --audit-level=high",
     "okf:check": "node scripts/okf-check.mjs",
-    "okf:check:links": "node scripts/okf-check.mjs --check-links",
     "okf:upstream": "node scripts/okf-upstream.mjs",
-    "check": "npm run format:check && npm run typecheck && npm run build && npm test && npm run okf:check",
+    "check": "npm run format:check && npm run typecheck && npm run build && npm test && npm run okf:check -- --check-links",
     "prepack": "npm run check"
   },
   "keywords": [

@@ -1,4 +1,3 @@
-/** Exact Markdown frontmatter boundaries, shared by YAML readers and prepared Hook reads. */
 export function frontmatterBoundary(
   raw: string,
 ): { opening: RegExpExecArray; closing: RegExpExecArray | null } | undefined {

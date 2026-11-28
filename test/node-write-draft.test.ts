@@ -5,17 +5,19 @@ import { syncBuiltinESMExports } from "node:module";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadNodeCatalog } from "../src/core/graph/node-catalog.js";
-import { renameNode } from "../src/core/graph/ops.js";
 import { test, type TestContext } from "node:test";
 import { runNodeCommand } from "../src/cli/node-commands.js";
 import { parseFrontmatter } from "../src/core/base/frontmatter.js";
-import { checkWorkspaceModules } from "../src/core/check/workspace-module-map.js";
 import { type NodeWriteBatchInput } from "../src/core/write/node-write-batch.js";
 import { writeNodesDraft } from "../src/core/write/node-write-draft.js";
 import { openNodeDraft } from "../src/fs/node-draft-consumption.js";
 import { openTestFs, removeTestFixture } from "./node-fs.js";
 import { scaffoldInWorkspace } from "./scaffold.js";
-import { initializeFixtureHistory, testScratchRoot } from "./scratch.js";
+import {
+  initializeFixtureRepository,
+  initializeFixtureHistory,
+  testScratchRoot,
+} from "./scratch.js";
 import { editNode, readNodeFile, saveNodesBatch } from "./node-edit.js";
 
 async function fixture(t: TestContext, items: NodeWriteBatchInput["items"]) {
@@ -23,6 +25,7 @@ async function fixture(t: TestContext, items: NodeWriteBatchInput["items"]) {
   t.after(() =>
     removeTestFixture(workspace, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }),
   );
+  initializeFixtureRepository(workspace);
   await scaffoldInWorkspace(workspace, { name: "Draft" });
   const root = path.join(workspace, ".tent");
   await initializeFixtureHistory(root);
@@ -31,7 +34,7 @@ async function fixture(t: TestContext, items: NodeWriteBatchInput["items"]) {
   const report = path.join(workspace, "draft.report.json");
   await fs.writeFile(filename, JSON.stringify({ items }, null, 2));
   await fs.writeFile(report, "complete scan snapshot\n");
-  const env = { fs: adapter, clock: { now: () => "2026-10-30T00:00:00.000Z" }, tentName: "Draft" };
+  const env = { fs: adapter };
   const save = async () => {
     const draft = await openNodeDraft(filename, root);
     return writeNodesDraft(env, draft.input, draft.store);
@@ -39,408 +42,63 @@ async function fixture(t: TestContext, items: NodeWriteBatchInput["items"]) {
   return { workspace, root, adapter, filename, report, env, save };
 }
 
-test("CLI saves two independent draft batches, carries real identities and materials, and leaves partial map gaps visible", async (t) => {
+test("draft saves ready entries and waits for parents; link ids survive a later save", async (t) => {
   const f = await fixture(t, [
-    { op: "create", ref: "parent", name: "Project", type: "goal", body: "Project goal" },
+    { ref: "top", name: "Top", type: "goal", body: "Why [output](@later)" },
+    { ref: "goal", name: "Goal", type: "goal", parent: "@top", body: "" },
     {
-      op: "create",
-      ref: "alpha",
-      parent: "@parent",
-      name: "Alpha",
-      type: "goal",
-      description: "Alpha facts.",
-      body: "Alpha responsibility",
-      sources: [{ resource: "src/alpha/" }],
+      ref: "later",
+      name: "Later",
+      type: "output",
+      parent: "@goal",
+      body: "Ready when the goal is.",
     },
-    {
-      op: "create",
-      ref: "beta",
-      parent: "@parent",
-      name: "Beta",
-      type: "goal",
-      body: "",
-      sources: [{ resource: "src/beta/" }, { resource: "@alpha", label: "@alpha" }],
-    },
-    {
-      op: "create",
-      ref: "rule",
-      parent: "@beta",
-      name: "Rule",
-      type: "prompt",
-      body: "",
-      resource: "@alpha",
-      sources: [{ resource: "@parent" }],
-    },
+    { ref: "unassigned", name: "Unassigned", type: "output", body: "Needs a parent." },
   ]);
-  for (const name of ["alpha", "beta"]) {
-    await fs.mkdir(path.join(f.workspace, "src", name), { recursive: true });
-    await fs.writeFile(path.join(f.workspace, "src", name, "index.ts"), "export {};\n");
-  }
-  const repository = {
-    head: null,
-    trackedFiles: ["src/alpha/index.ts", "src/beta/index.ts"],
-    commits: [],
-    sources: { files: [], errors: [] },
-  };
-  const first = await runNodeCommand("create", ["--draft", "draft.json", "--json"], {
-    workspace: f.workspace,
-  });
-  assert.equal(first.exitCode, 0, first.stderr);
-  const firstResults = JSON.parse(first.stdout).results;
-  assert.equal(firstResults.length, 2);
-  const [parent, alpha] = firstResults;
-  assert.equal(
-    parseFrontmatter(await f.adapter.readFile("Project/Alpha/Alpha.md")).data.description,
-    "Alpha facts.",
+  const first = await f.save();
+  assert.equal(first.results.length, 1);
+  const top = first.results[0]!;
+  const remaining = JSON.parse(await fs.readFile(f.filename, "utf8")) as NodeWriteBatchInput;
+  assert.deepEqual(
+    remaining.items.map((item) => item.ref),
+    ["goal", "later", "unassigned"],
   );
-  const remaining = JSON.parse(await fs.readFile(f.filename, "utf8"));
-  assert.equal(remaining.items.length, 2);
-  assert.equal(remaining.items[0].parent, parent.nodeId);
-  assert.equal(remaining.items[0].sources[1].resource, alpha.nodeId);
-  assert.equal(remaining.items[0].sources[1].label, "@alpha");
-  assert.equal(remaining.items[1].resource, alpha.nodeId);
-  assert.equal(remaining.items[1].sources[0].resource, parent.nodeId);
-  assert.equal(await fs.readFile(f.report, "utf8"), "complete scan snapshot\n");
-  const partial = await checkWorkspaceModules(f.adapter, f.workspace, repository);
+  const [goal, later, unassigned] = remaining.items;
+  assert.equal(goal!.parent, top.nodeId);
+  assert.match(later!.id!, /^node-[a-z0-9]{6}$/);
   assert.ok(
-    partial.issues.some(
-      (issue) =>
-        issue.code === "map.uncovered" &&
-        Array.isArray(issue.facts.files) &&
-        issue.facts.files.includes("src/beta/index.ts"),
-    ),
+    (await readNodeFile(f.adapter, top.nodeId)).body.includes("[output](" + later!.id + ")"),
   );
-  const idle = await runNodeCommand("create", ["--draft", "draft.json", "--json"], {
-    workspace: f.workspace,
-  });
-  assert.equal(idle.exitCode, 0, idle.stderr);
-  assert.deepEqual(JSON.parse(idle.stdout).results, []);
-  remaining.items[0].body = `Beta responsibility; [alpha](${alpha.nodeId}#part)`;
-  remaining.items[1].body = `Rule [goal](${parent.nodeId}) and [alpha](${alpha.nodeId})`;
-  remaining.items[1].sources.push({ resource: "@missing" });
+  goal!.body = "A settled goal.";
+  unassigned!.parent = "@goal";
   await fs.writeFile(f.filename, JSON.stringify(remaining));
-  const failedInput = await fs.readFile(f.filename, "utf8");
-  const firstHead = await f.adapter.history.currentCommit();
-  const failed = await runNodeCommand("create", ["--draft", "draft.json", "--json"], {
-    workspace: f.workspace,
-  });
-  assert.equal(failed.exitCode, 1);
-  assert.match(failed.stderr, /links @missing, which this draft does not hold/);
-  assert.equal(await f.adapter.exists("Project/Alpha/Alpha.md"), true);
-  assert.equal(await f.adapter.exists("Project/Beta"), false);
-  assert.equal(await f.adapter.history.currentCommit(), firstHead);
-  assert.equal(await fs.readFile(f.filename, "utf8"), failedInput);
-  remaining.items[1].sources.pop();
-  await fs.writeFile(f.filename, JSON.stringify(remaining));
-  const second = await runNodeCommand("create", ["--draft", "draft.json", "--json"], {
-    workspace: f.workspace,
-  });
-  assert.equal(second.exitCode, 0, second.stderr);
-  assert.deepEqual(
-    JSON.parse(second.stdout).results.map((item: { path: string }) => item.path),
-    [".tent/Project/Beta/Beta.md", ".tent/Project/Beta/Rule/Rule.md"],
-  );
-  const beta = parseFrontmatter(await f.adapter.readFile("Project/Beta/Beta.md"));
-  assert.match(beta.body, /\[alpha\]\(\.\.\/Alpha\/Alpha.md#part\)/);
-  assert.equal((beta.data.sources as { resource: string }[])[0].resource, "../../../src/beta/");
-  const rule = parseFrontmatter(await f.adapter.readFile("Project/Beta/Rule/Rule.md"));
-  assert.equal(rule.data.resource, "../../Alpha/Alpha.md");
-  assert.equal(
-    await fs.stat(f.filename).then(
-      () => true,
-      () => false,
-    ),
-    false,
-  );
-  assert.equal(
-    await fs.stat(f.report).then(
-      () => true,
-      () => false,
-    ),
-    false,
-  );
-  assert.deepEqual((await checkWorkspaceModules(f.adapter, f.workspace, repository)).issues, []);
-  const third = await runNodeCommand("create", ["--draft", "draft.json", "--json"], {
-    workspace: f.workspace,
-  });
-  assert.equal(third.exitCode, 1);
-  assert.match(third.stderr, /Draft file not found/);
+  const second = await f.save();
+  assert.equal(second.results.length, 3);
+  assert.ok(second.results.some((item) => item.nodeId === later!.id));
+  for (const file of [f.filename, f.report])
+    await assert.rejects(fs.access(file), { code: "ENOENT" });
 });
 
-test("one staged save uses one mutation lock and capture for forward parents and mutual references", async (t) => {
-  const f = await fixture(t, [
-    {
-      op: "create",
-      ref: "child",
-      name: "Child",
-      parent: "@parent",
-      type: "prompt",
-      body: "[parent](@parent)",
-      sources: [{ resource: "@parent" }],
-    },
-    { op: "create", ref: "parent", name: "Parent", type: "goal", body: "[child](@child)" },
-  ]);
-  const lock = f.adapter.withLock.bind(f.adapter),
-    capture = f.adapter.history.captureUnlocked.bind(f.adapter.history);
-  let locks = 0,
-    captures = 0;
-  f.adapter.withLock = (...args) => {
-    locks++;
-    return lock(...args);
+test("a failed draft capture keeps the ids and allows replay without rewriting the saved files", async (t) => {
+  const f = await fixture(t, [{ ref: "top", name: "Top", type: "goal", body: "A goal." }]);
+  const capture = f.adapter.history.capture.bind(f.adapter.history);
+  f.adapter.history.capture = async () => {
+    throw new Error("Injected history failure");
   };
-  f.adapter.history.captureUnlocked = (...args) => {
-    captures++;
-    return capture(...args);
-  };
-  const result = await f.save();
-  assert.deepEqual(
-    result.results.map((item) => item.path),
-    ["Parent/Child", "Parent"],
-  );
-  assert.equal(locks, 1);
-  assert.equal(captures, 1);
-  for (const item of result.results) {
-    const saved = await readNodeFile(f.adapter, item.nodeId);
-    assert.equal("generated" in saved.frontmatter, false);
-  }
-  assert.match(
-    parseFrontmatter(await f.adapter.readFile("Parent/Parent.md")).body,
-    /\[child\]\(\.\/Child\/Child.md\)/,
-  );
-});
-
-test("written child with blank parent names the prerequisite and saves nothing", async (t) => {
-  const f = await fixture(t, [
-    { op: "create", ref: "parent", name: "Parent", type: "goal", body: "  \n" },
-    { op: "create", ref: "child", parent: "@parent", name: "Child", type: "prompt", body: "Ready" },
-    { op: "create", ref: "independent", name: "Independent", type: "goal", body: "Ready too" },
-  ]);
-  const before = await fs.readFile(f.filename, "utf8"),
-    head = await f.adapter.history.currentCommit();
+  await assert.rejects(f.save(), /Injected history failure/);
+  f.adapter.history.capture = capture;
+  const checkpoint = JSON.parse(await fs.readFile(f.filename, "utf8")) as NodeWriteBatchInput;
+  const id = checkpoint.items[0]!.id!;
+  const raw = await f.adapter.readFile("Top/Top.md");
   const result = await runNodeCommand("create", ["--draft", "draft.json"], {
     workspace: f.workspace,
+    json: true,
   });
-  assert.equal(result.exitCode, 1);
-  assert.match(result.stderr, /@parent.*fill its body.*same tent node create --draft/);
-  assert.equal(await f.adapter.exists("Independent"), false);
-  assert.equal(await f.adapter.exists("Parent"), false);
-  assert.equal(await fs.readFile(f.filename, "utf8"), before);
-  assert.equal(await f.adapter.history.currentCommit(), head);
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).results[0].nodeId, id);
+  assert.equal(await f.adapter.readFile("Top/Top.md"), raw);
+  assert.equal((await f.adapter.history.nodeVersionPage(id, 0, 5)).total, 1);
 });
-
-test("a written entry that links an empty or absent entry names it and saves nothing", async (t) => {
-  for (const [target, expected] of [
-    [
-      "blank",
-      /@linker links @blank, which has an empty body; fill its body.*same tent node create --draft/,
-    ],
-    [
-      "absent",
-      /@linker links @absent, which this draft does not hold; link a saved Node by its id.*same tent node create --draft/,
-    ],
-  ] as const) {
-    const f = await fixture(t, [
-      { op: "create", ref: "blank", name: "Blank", type: "goal", body: "" },
-      { op: "create", ref: "linker", name: "Linker", type: "goal", body: `See [it](@${target}).` },
-    ]);
-    const before = await fs.readFile(f.filename, "utf8"),
-      head = await f.adapter.history.currentCommit();
-    const result = await runNodeCommand("create", ["--draft", "draft.json"], {
-      workspace: f.workspace,
-    });
-    assert.equal(result.exitCode, 1);
-    assert.match(result.stderr, expected);
-    assert.equal(await f.adapter.exists("Linker"), false);
-    assert.equal(await fs.readFile(f.filename, "utf8"), before);
-    assert.equal(await f.adapter.history.currentCommit(), head);
-  }
-});
-
-test("draft mode rejects other entries before assigning IDs or mutating either artifact", async (t) => {
-  const f = await fixture(t, [
-    { op: "create", ref: "ready", name: "Ready", type: "goal", body: "Ready" },
-    { op: "update", nodeId: "node-later1", body: "Update" } as never,
-  ]);
-  const before = await fs.readFile(f.filename, "utf8"),
-    head = await f.adapter.history.currentCommit();
-  await assert.rejects(f.save(), /op must be create/);
-  assert.equal(await fs.readFile(f.filename, "utf8"), before);
-  assert.equal(await f.adapter.history.currentCommit(), head);
-  assert.equal(await f.adapter.exists("Ready"), false);
-});
-
-for (const failure of ["checkpoint-write", "capture"] as const) {
-  test(`ordinary ${failure} failure leaves no Nodes and retains complete retry input`, async (t) => {
-    const f = await fixture(t, [
-      { op: "create", ref: "ready", name: "Ready", type: "goal", body: "Ready" },
-    ]);
-    const before = await fs.readFile(f.filename, "utf8"),
-      report = await fs.readFile(f.report, "utf8"),
-      head = await f.adapter.history.currentCommit();
-    const order = (await f.adapter.exists("order.json"))
-      ? await f.adapter.readFile("order.json")
-      : null;
-    let injected = false;
-    if (failure === "checkpoint-write") {
-      const rename = fs.rename;
-      const mocked = t.mock.method(fs, "rename", async (...args: Parameters<typeof rename>) => {
-        if (String(args[1]) === f.filename && !injected) {
-          injected = true;
-          throw new Error("injected checkpoint write failure");
-        }
-        return rename(...args);
-      });
-      syncBuiltinESMExports();
-      t.after(() => {
-        mocked.mock.restore();
-        syncBuiltinESMExports();
-      });
-    } else
-      f.adapter.history.captureUnlocked = async () => {
-        throw new Error("injected capture failure");
-      };
-    await assert.rejects(f.save(), /injected/);
-    assert.equal(await f.adapter.exists("Ready"), false);
-    assert.equal(
-      (await f.adapter.exists("order.json")) ? await f.adapter.readFile("order.json") : null,
-      order,
-    );
-    const after = JSON.parse(await fs.readFile(f.filename, "utf8"));
-    if (failure === "checkpoint-write") assert.equal(await fs.readFile(f.filename, "utf8"), before);
-    else {
-      assert.match(after.items[0].id, /^node-/);
-      const { id, ...retained } = after.items[0];
-      assert.deepEqual(retained, JSON.parse(before).items[0]);
-    }
-    assert.equal(await fs.readFile(f.report, "utf8"), report);
-    assert.equal(await f.adapter.history.currentCommit(), head);
-  });
-}
-
-test("a failed final cleanup keeps the committed Nodes and the retry only finishes the cleanup", async (t) => {
-  const f = await fixture(t, [
-    { op: "create", ref: "ready", name: "Ready", type: "goal", body: "Ready" },
-  ]);
-  const before = await f.adapter.history.currentCommit();
-  const rm = fs.rm;
-  let injected = false;
-  const mocked = t.mock.method(fs, "rm", async (...args: Parameters<typeof rm>) => {
-    await rm(...args);
-    if (String(args[0]) === f.report && !injected) {
-      injected = true;
-      throw new Error("injected report delete failure");
-    }
-  });
-  syncBuiltinESMExports();
-  t.after(() => {
-    mocked.mock.restore();
-    syncBuiltinESMExports();
-  });
-  await assert.rejects(f.save(), /injected report/);
-  assert.equal(await f.adapter.exists("Ready/Ready.md"), true);
-  const savedHead = await f.adapter.history.currentCommit();
-  assert.notEqual(savedHead, before);
-  const retry = JSON.parse(await fs.readFile(f.filename, "utf8"));
-  assert.match(retry.items[0].id, /^node-/);
-  assert.equal(retry.items[0].body, "Ready");
-  await f.save();
-  assert.equal(await f.adapter.history.currentCommit(), savedHead);
-  assert.equal(
-    await fs.stat(f.filename).then(
-      () => true,
-      () => false,
-    ),
-    false,
-  );
-  assert.equal(
-    await fs.stat(f.report).then(
-      () => true,
-      () => false,
-    ),
-    false,
-  );
-});
-
-test("an exception after committed capture retains full ID input and replay preserves renamed and edited live Nodes", async (t) => {
-  const f = await fixture(t, [
-    { op: "create", ref: "ready", name: "Ready", type: "goal", body: "Ready" },
-  ]);
-  const capture = f.adapter.history.captureUnlocked.bind(f.adapter.history);
-  const before = await f.adapter.history.currentCommit();
-  f.adapter.history.captureUnlocked = async (...args) => {
-    const result = await capture(...args);
-    if (args[1]?.operation === "node.write-many")
-      throw new Error("injected after committed capture");
-    return result;
-  };
-  await assert.rejects(f.save(), /after committed/);
-  assert.notEqual(await f.adapter.history.currentCommit(), before);
-  const retry = JSON.parse(await fs.readFile(f.filename, "utf8"));
-  assert.equal(retry.items[0].body, "Ready");
-  const id = retry.items[0].id;
-  f.adapter.history.captureUnlocked = capture;
-  await renameNode(f.env, id, "Renamed");
-  await editNode(f.adapter, id, { body: "External current body" });
-  const changed = await readNodeFile(f.adapter, id);
-  const head = await f.adapter.history.currentCommit();
-  // Saved identity also wins over a later blank draft body and obsolete old path.
-  retry.items[0].body = "";
-  retry.items.push({
-    op: "create",
-    ref: "child",
-    parent: "@ready",
-    name: "Child",
-    type: "prompt",
-    body: "[parent](@ready)",
-    resource: "@ready",
-  });
-  await fs.writeFile(f.filename, JSON.stringify(retry));
-  const result = await f.save();
-  assert.equal(result.results[0].path, "Renamed");
-  assert.equal((await readNodeFile(f.adapter, id)).raw, changed.raw);
-  assert.equal(await f.adapter.exists("Ready"), false);
-  assert.equal(await f.adapter.exists("Renamed/Child/Child.md"), true);
-  assert.notEqual(
-    await f.adapter.history.currentCommit(),
-    head,
-    "only new child creates a capture",
-  );
-  assert.equal(
-    await fs.stat(f.filename).then(
-      () => true,
-      () => false,
-    ),
-    false,
-  );
-});
-
-for (const mode of [
-  "draft-invalid",
-  "draft-duplicate",
-  "batch-invalid",
-  "batch-collision",
-] as const) {
-  test(`fixed create ID authority rejects ${mode} before save`, async (t) => {
-    const f = await fixture(t, [
-      { op: "create", ref: "one", name: "One", type: "goal", body: "One", id: "node-fixed1" },
-    ]);
-    const original = JSON.parse(await fs.readFile(f.filename, "utf8"));
-    const items = structuredClone(original.items);
-    if (mode.endsWith("invalid")) items[0].id = "invalid";
-    if (mode === "draft-duplicate") items.push({ ...items[0], ref: "two", name: "Two" });
-    if (mode === "batch-collision") await saveNodesBatch(f.env, { items });
-    const head = await f.adapter.history.currentCommit();
-    if (mode.startsWith("draft")) {
-      await fs.writeFile(f.filename, JSON.stringify({ items }));
-      const before = await fs.readFile(f.filename, "utf8");
-      await assert.rejects(f.save());
-      assert.equal(await fs.readFile(f.filename, "utf8"), before);
-    } else await assert.rejects(saveNodesBatch(f.env, { items }));
-    assert.equal(await f.adapter.history.currentCommit(), head);
-    assert.equal(await f.adapter.exists("Two"), false);
-    assert.equal(await f.adapter.exists("One"), mode === "batch-collision");
-  });
-}
 
 function childProcess(args: string[], ipc = false) {
   const worker = spawn(process.execPath, args, {
@@ -466,24 +124,26 @@ function childProcess(args: string[], ipc = false) {
   return { worker, done };
 }
 
-for (const cut of ["ids-checkpointed", "node-written", "captured"] as const) {
+for (const cut of ["ids-checkpointed", "partial-file", "node-written", "captured"] as const) {
   test(`hard interruption at ${cut} resumes the same CLI command with exactly one of each identity`, async (t) => {
+    const parentBody =
+      cut === "partial-file"
+        ? "Parent body [child](@child)\n\n" + "Full body line.\n".repeat(65_536) + "UNIQUE-END"
+        : "Parent body [child](@child)";
     const f = await fixture(t, [
       {
-        op: "create",
         ref: "parent",
         name: "Parent",
         type: "goal",
-        body: "Parent body [child](@child)",
+        body: parentBody,
       },
       {
-        op: "create",
         ref: "child",
         parent: "@parent",
         name: "Child",
         type: "prompt",
         body: "Child body [parent](@parent)",
-        sources: [{ resource: "@parent" }],
+        files: ["docs/parent.md"],
       },
     ]);
     const head = await f.adapter.history.currentCommit();
@@ -491,12 +151,15 @@ for (const cut of ["ids-checkpointed", "node-written", "captured"] as const) {
     const harness = fileURLToPath(new URL("./fixtures/node-write-draft-child.ts", import.meta.url));
     const worker = childProcess(["--import", "tsx", harness, f.workspace, cut], true);
     let ids: string[] = [];
+    let writePath: string | undefined;
     try {
       await new Promise<void>((resolve, reject) => {
         const timeout = setTimeout(() => reject(new Error(`Timed out at ${cut}`)), 60_000);
         worker.worker.once("message", (value) => {
           clearTimeout(timeout);
-          assert.equal((value as { point: string }).point, cut);
+          const message = value as { point: string; writePath?: string };
+          assert.equal(message.point, cut);
+          writePath = message.writePath;
           resolve();
         });
         worker.worker.once("close", async () => {
@@ -510,7 +173,7 @@ for (const cut of ["ids-checkpointed", "node-written", "captured"] as const) {
       assert.ok(ids.every((id) => /^node-[a-z0-9]+$/i.test(id)));
       assert.deepEqual(
         checkpoint.items.map((item: { body: string }) => item.body),
-        ["Parent body [child](@child)", "Child body [parent](@parent)"],
+        [parentBody, "Child body [parent](@parent)"],
       );
       assert.equal(await fs.readFile(f.report, "utf8"), "complete scan snapshot\n");
       if (cut === "node-written") {
@@ -521,17 +184,21 @@ for (const cut of ["ids-checkpointed", "node-written", "captured"] as const) {
           ),
           true,
         );
-        assert.equal(
-          await fs.stat(path.join(f.root, ".git/tent-transaction.json")).then(
-            () => true,
-            () => false,
-          ),
-          true,
-        );
+      }
+      if (cut === "partial-file") {
+        assert.ok(writePath);
+        const partial = parseFrontmatter(await fs.readFile(writePath, "utf8"));
+        const expected = parentBody.replace("@child", ids[1]!);
+        assert.equal(partial.data.id, ids[0]);
+        assert.ok(partial.body.length > 0 && partial.body.length < expected.length);
+        assert.ok(expected.startsWith(partial.body));
+        assert.doesNotMatch(partial.body, /UNIQUE-END/);
       }
       worker.worker.kill("SIGKILL");
       const killed = await worker.done;
       assert.equal(killed.signal, "SIGKILL");
+      if (cut === "partial-file")
+        await assert.rejects(fs.access(path.join(f.root, "Parent/Parent.md")), { code: "ENOENT" });
       t.diagnostic(
         JSON.stringify({
           cut,
@@ -546,7 +213,7 @@ for (const cut of ["ids-checkpointed", "node-written", "captured"] as const) {
         worker.worker.kill("SIGKILL");
       await worker.done;
     }
-    // Fresh process executes the identical user command; opening settles pending Node files first.
+    // Fresh process executes the identical user command; the command captures published Node files first.
     const cli = fileURLToPath(new URL("../src/cli/tent.ts", import.meta.url));
     const resumed = await childProcess([
       "--import",
@@ -571,15 +238,18 @@ for (const cut of ["ids-checkpointed", "node-written", "captured"] as const) {
     assert.deepEqual([...catalog.byId.keys()].sort(), [...ids].sort());
     const parent = await readNodeFile(reopened, ids[0]!);
     const child = await readNodeFile(reopened, ids[1]!);
-    assert.match(parent.body, /^Parent body \[child\]\(\.\/Child\/Child.md\)/);
-    assert.match(child.body, /^Child body \[parent\]\(\.\.\/Parent.md\)/);
-    assert.equal((child.frontmatter.sources as { resource: string }[])[0].resource, "../Parent.md");
-    assert.equal(await reopened.exists(".git/tent-transaction.json"), false);
+    assert.equal(parent.body, parentBody.replace("@child", ids[1]!));
+    if (cut === "partial-file") {
+      const version = (await reopened.history.pathVersions(parent.path)).latest!;
+      assert.equal(await reopened.history.read(version), parent.raw);
+    }
+    assert.equal(child.body, "Child body [parent](" + ids[0] + ")");
+    assert.equal((child.frontmatter.files as string[])[0], "docs/parent.md");
     const events = await reopened.history.changesInRange({ from: head ?? undefined });
-    assert.equal(events.filter((event) => event.operation === "node.write-many").length, 1);
+    assert.ok(events.length >= 1 && events.length <= 2);
     for (const id of ids) {
       const { items: versions } = await reopened.history.nodeVersionPage(id, 0, 100);
-      assert.equal(versions.filter((event) => event.operation === "node.write-many").length, 1);
+      assert.equal(versions.length, 1);
     }
     assert.equal(
       await fs.stat(f.filename).then(
@@ -600,7 +270,7 @@ for (const cut of ["ids-checkpointed", "node-written", "captured"] as const) {
 
 test("draft CLI rejects direct-create options without consuming artifacts", async (t) => {
   const f = await fixture(t, [
-    { op: "create", ref: "ready", name: "Ready", type: "prompt", body: "Ready facts" },
+    { ref: "ready", name: "Ready", type: "prompt", body: "Ready facts" },
   ]);
   const before = await fs.readFile(f.filename, "utf8");
   const report = await fs.readFile(f.report, "utf8");

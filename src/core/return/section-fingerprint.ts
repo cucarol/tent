@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 
-/** One record per linked Markdown section; Windows paths compare case-insensitively. */
 export function sectionKey(workspacePath: string, heading: string): string {
   return JSON.stringify([
     process.platform === "win32" ? workspacePath.toLowerCase() : workspacePath,
@@ -13,10 +12,8 @@ export function sectionKey(workspacePath: string, heading: string): string {
  * When that line is unknown or gone, the scan falls back to the heading's plain text.
  */
 export type SectionTarget = { heading: string; line?: string };
-/** A section's fingerprint, and the heading line that selected it, to follow a respelled heading. */
 export type SectionPrint = { fingerprint: string; line?: string };
 
-/** The visible text of an ATX heading's inline Markdown, near enough for a fallback match. */
 const plainText = (text: string) =>
   text
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")

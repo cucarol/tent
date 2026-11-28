@@ -23,14 +23,14 @@ async function fixture(t: TestContext) {
     removeTestFixture(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }),
   );
   const systemRoot = path.join(root, ".tent");
-  await fs.mkdir(path.join(systemRoot, ".git"), { recursive: true });
+  await fs.mkdir(systemRoot);
   await fs.mkdir(path.join(systemRoot, "A"));
-  await fs.writeFile(path.join(systemRoot, "index.md"), '---\nokf_version: "0.2"\n---\n');
+  await fs.writeFile(path.join(systemRoot, "index.md"), '---\nokf_version: "0.3"\n---\n');
   const relative = "A/A.md",
     filename = path.join(systemRoot, relative);
   await fs.writeFile(filename, raw());
   await age(filename);
-  const cacheDir = path.join(systemRoot, ".git", "tent-material-cache");
+  const cacheDir = path.join(systemRoot, "temp", "tent-material-cache");
   return {
     root,
     systemRoot,
@@ -165,12 +165,11 @@ test("structure text reads fresh bytes across requests and observes native edits
 
 test("structure text rejects invalid UTF-8 and NUL bytes", async (t) => {
   const f = await fixture(t);
-  for (const invalid of [Buffer.from([0xff]), Buffer.from("source\0text")]) {
-    await fs.writeFile(f.filename, invalid);
-    await assert.rejects(
-      readStructureSource(f.filename),
-      /encoded data was not valid|encoding|UTF-8|not valid text/i,
-    );
+  for (const bytes of [Buffer.from([0xff]), Buffer.from("source\0text")]) {
+    await fs.writeFile(f.filename, bytes);
+    await assert.rejects(readStructureSource(f.filename), {
+      message: `files names a section of ${f.filename}, which is not text`,
+    });
   }
 });
 

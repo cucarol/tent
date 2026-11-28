@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  extractOutLinksDetailed,
-  normalizeTarget,
-  resolveOutLink,
-  rewriteMarkdownDestinations,
-} from "../src/core/base/links.js";
-import { buildOkfNodeIndex, resolveNode } from "../src/core/base/okf-index.js";
+import { extractOutLinksDetailed, rewriteMarkdownDestinations } from "../src/core/base/links.js";
 
 test("Markdown parser handles links, reference definitions, escapes and exact source spans", () => {
   const body =
@@ -58,68 +52,6 @@ test("external references remain artifacts", () => {
   );
   assert.equal(links.length, 3);
   assert.ok(links.every((l) => l.kind === "artifact"));
-});
-
-test("Node identity resolution is exact and duplicate names stay ambiguous", () => {
-  const nodes = [
-    {
-      id: "A/Alpha",
-      nodeId: "node-alpha",
-      path: "A/Alpha",
-      notePath: "A/Alpha/Alpha.md",
-      name: "Alpha Policy",
-    },
-    {
-      id: "B/Alpha",
-      nodeId: "node-other",
-      path: "B/Alpha",
-      notePath: "B/Alpha/Alpha.md",
-      name: "Alpha Policy",
-    },
-  ];
-  const index = buildOkfNodeIndex(nodes);
-  assert.equal(resolveNode(index, "node-alpha")?.nodeId, "node-alpha");
-  assert.equal(resolveNode(index, "A/Alpha/Alpha.md")?.nodeId, "node-alpha");
-  for (const name of ["Alpha", "alpha policy", "AlphaPolicy", "Alpha Policy"])
-    assert.equal(resolveNode(index, name), undefined);
-  assert.equal(
-    resolveOutLink(index, { raw: "../A/Alpha/Alpha.md", kind: "md" }, "Hub/Hub.md").targetNodeId,
-    "node-alpha",
-  );
-  assert.equal(
-    resolveOutLink(index, { raw: "./Missing.md", kind: "md" }, "Hub/Hub.md").kind,
-    "unresolved",
-  );
-});
-
-test("links leaving .tent keep their workspace path namespace", () => {
-  const index = buildOkfNodeIndex([
-    {
-      id: "Alpha/Alpha",
-      nodeId: "node-alpha",
-      path: "Alpha",
-      notePath: "Alpha/Alpha.md",
-      name: "Alpha",
-    },
-  ]);
-  for (const [url, source] of [
-    ["../../Alpha/Alpha.md", "Beta/Beta.md"],
-    ["../Alpha/Alpha.md", "Root.md"],
-    ["../../Alpha/A%20B%23C.md#heading", "Beta/Beta.md"],
-  ] as const) {
-    assert.equal(resolveOutLink(index, { raw: url, kind: "md" }, source).kind, "unresolved");
-  }
-  assert.equal(normalizeTarget("../../Alpha/Alpha.md", "Beta/Beta.md"), "../Alpha/Alpha");
-  assert.equal(normalizeTarget("../Alpha/Alpha.md", "Root.md"), "../Alpha/Alpha");
-  assert.equal(
-    normalizeTarget("../../Alpha/A%20B%23C.md#heading", "Beta/Beta.md"),
-    "../Alpha/A B#C",
-  );
-  assert.equal(
-    resolveOutLink(index, { raw: "../../.tent/Alpha/Alpha.md", kind: "md" }, "Beta/Beta.md")
-      .targetNodeId,
-    "node-alpha",
-  );
 });
 
 test("destination edits preserve labels, titles, references and untouched examples", () => {
@@ -178,10 +110,4 @@ test("destination spans handle balanced parentheses, escapes, empty labels and e
         : "../new%20name/new(name).md#section",
     );
   }
-  assert.equal(
-    normalizeTarget("../sibling/sibling.md#part", "parent/child/child.md"),
-    "parent/sibling/sibling",
-  );
-  assert.equal(normalizeTarget("./a%20b.md", "p/p.md"), "p/a b");
-  assert.equal(normalizeTarget("./a%23b.md#section", "p/p.md"), "p/a#b");
 });

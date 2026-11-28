@@ -78,31 +78,29 @@ test("initialization preserves all outer Git bytes even when Git metadata writes
   } finally {
     await history.close();
   }
-  assert.equal(
-    await fs.access(path.join(systemRoot, ".git/HEAD")).then(
-      () => true,
-      () => false,
-    ),
-    false,
-  );
-  assert.equal(
-    await fs.access(path.join(systemRoot, ".git/objects")).then(
-      () => true,
-      () => false,
-    ),
-    false,
-  );
+  await assert.rejects(fs.access(path.join(systemRoot, ".git")), { code: "ENOENT" });
+  assert.ok((await fs.stat(path.join(systemRoot, "history.sqlite"))).isFile());
   assert.equal((await loadTent(openTestFs(systemRoot))).byId.size, 0);
   assert.equal(await fs.readFile(path.join(workspace, ".git/config"), "utf8"), outerConfig);
-  assert.equal(await fs.readFile(path.join(systemRoot, ".gitignore"), "utf8"), "*\n");
-  assert.equal(git("check-ignore", ".tent/settings.json").trim(), ".tent/settings.json");
+  assert.equal(
+    await fs.readFile(path.join(systemRoot, ".gitignore"), "utf8"),
+    "*\n/history.sqlite\n/history.sqlite-journal\n/history.sqlite-wal\n/history.sqlite-shm\n",
+  );
+  for (const file of [
+    "history.sqlite",
+    "history.sqlite-wal",
+    "history.sqlite-shm",
+    "history.sqlite-journal",
+  ])
+    assert.equal(git("check-ignore", ".tent/" + file).trim(), ".tent/" + file);
   assert.equal(git("ls-files", "--others", "--exclude-standard", "--", ".tent"), "");
   assert.deepEqual(await fs.readFile(path.join(workspace, ".gitignore")), userIgnore);
   assert.deepEqual(await fs.readFile(path.join(workspace, ".git/info/exclude")), userExclude);
   assert.equal(await openTestFs(systemRoot).exists("attachments"), false);
-  const settings = await fs.readFile(path.join(systemRoot, "settings.json"), "utf8");
-  await assert.rejects(initializeTentWorkspace(workspace), /already has a Tent/);
-  assert.equal(await fs.readFile(path.join(systemRoot, "settings.json"), "utf8"), settings);
+  await assert.rejects(fs.access(path.join(systemRoot, "settings.json")), { code: "ENOENT" });
+  const ignore = await fs.readFile(path.join(systemRoot, ".ignore"), "utf8");
+  await assert.rejects(initializeTentWorkspace(workspace), /already has a \.tent\//);
+  assert.equal(await fs.readFile(path.join(systemRoot, ".ignore"), "utf8"), ignore);
 });
 
 test("SQLite setup creates no private Git repository and ignores unrelated global branch defaults", async (t) => {
@@ -128,13 +126,7 @@ test("SQLite setup creates no private Git repository and ignores unrelated globa
   } finally {
     await adapter.close();
   }
-  assert.equal(
-    await fs.access(path.join(workspace, ".tent/.git/HEAD")).then(
-      () => true,
-      () => false,
-    ),
-    false,
-  );
+  await assert.rejects(fs.access(path.join(workspace, ".tent/.git")), { code: "ENOENT" });
 });
 test("scaffold failure remains retryable and initialization preserves existing user data", async (t) => {
   const scratch = path.resolve(testScratchRoot());
@@ -148,7 +140,7 @@ test("scaffold failure remains retryable and initialization preserves existing u
     NodeFs.prototype,
     "writeFile",
     async function (this: NodeFs, file: string, raw: string) {
-      if (file === "settings.json") throw new Error("scaffold interrupted");
+      if (file === ".ignore") throw new Error("scaffold interrupted");
       return original.call(this, file, raw);
     },
   );
@@ -157,7 +149,7 @@ test("scaffold failure remains retryable and initialization preserves existing u
   assert.deepEqual((await fs.readdir(workspace)).sort(), [".git", "user.txt"]);
   await initializeFixtureWorkspace(workspace);
   await fs.writeFile(path.join(workspace, ".tent/user.md"), "keep too");
-  await assert.rejects(initializeFixtureWorkspace(workspace), /already has a Tent/);
+  await assert.rejects(initializeFixtureWorkspace(workspace), /already has a \.tent\//);
   assert.equal(await fs.readFile(path.join(workspace, "user.txt"), "utf8"), "keep");
   assert.equal(await fs.readFile(path.join(workspace, ".tent/user.md"), "utf8"), "keep too");
 });
@@ -191,7 +183,7 @@ test(
       syncBuiltinESMExports();
     }
     assert.equal(attempts, 3);
-    assert.ok((await fs.stat(path.join(systemRoot, ".git"))).isDirectory());
+    assert.ok((await fs.stat(path.join(systemRoot, "history.sqlite"))).isFile());
     assert.equal((await loadTent(openTestFs(systemRoot))).byId.size, 0);
     assert.equal(
       (await fs.readdir(workspace)).some((entry) => entry.startsWith(".tent-init-")),
@@ -238,7 +230,7 @@ for (const code of ["EIO", "EPERM"]) {
       assert.equal(await fs.readFile(path.join(workspace, "user.txt"), "utf8"), "keep");
       await assert.rejects(fs.stat(systemRoot), { code: "ENOENT" });
       await initializeFixtureWorkspace(workspace);
-      assert.ok((await fs.stat(path.join(systemRoot, ".git"))).isDirectory());
+      assert.ok((await fs.stat(path.join(systemRoot, "history.sqlite"))).isFile());
     },
   );
 }
@@ -281,13 +273,16 @@ test("main and linked worktree initialization leave shared Git metadata untouche
   assert.deepEqual(await directoryContents(path.join(main, ".git")), before);
   assert.deepEqual(await fs.readFile(path.join(worktree, ".git")), worktreeGit);
   assert.deepEqual(await fs.readFile(excludePath), original);
-  assert.equal(git(worktree, "check-ignore", ".tent/settings.json"), ".tent/settings.json");
+  assert.equal(git(worktree, "check-ignore", ".tent/.ignore"), ".tent/.ignore");
   await initializeTentWorkspace(main);
   assert.deepEqual(await directoryContents(path.join(main, ".git")), before);
   assert.deepEqual(await fs.readFile(excludePath), original);
-  assert.equal(git(main, "check-ignore", ".tent/settings.json"), ".tent/settings.json");
+  assert.equal(git(main, "check-ignore", ".tent/.ignore"), ".tent/.ignore");
   for (const root of [main, worktree]) {
-    assert.equal(await fs.readFile(path.join(root, ".tent/.gitignore"), "utf8"), "*\n");
+    assert.equal(
+      await fs.readFile(path.join(root, ".tent/.gitignore"), "utf8"),
+      "*\n/history.sqlite\n/history.sqlite-journal\n/history.sqlite-wal\n/history.sqlite-shm\n",
+    );
     assert.equal(git(root, "ls-files", "--others", "--exclude-standard", "--", ".tent"), "");
   }
   await assert.rejects(fs.stat(path.join(main, ".gitignore")), { code: "ENOENT" });
@@ -304,7 +299,10 @@ test("initialization always writes its own ignore file and preserves the user's 
   await initializeTentWorkspace(root);
   assert.deepEqual((await fs.readdir(root)).sort(), [".gitignore", ".tent"]);
   assert.deepEqual(await fs.readFile(path.join(root, ".gitignore")), raw);
-  assert.equal(await fs.readFile(path.join(root, ".tent/.gitignore"), "utf8"), "*\n");
+  assert.equal(
+    await fs.readFile(path.join(root, ".tent/.gitignore"), "utf8"),
+    "*\n/history.sqlite\n/history.sqlite-journal\n/history.sqlite-wal\n/history.sqlite-shm\n",
+  );
 });
 
 test("Tent ignore-file failure publishes no Tent and remains retryable", async (t) => {
@@ -331,5 +329,8 @@ test("Tent ignore-file failure publishes no Tent and remains retryable", async (
   assert.deepEqual(await fs.readdir(root), ["user.txt"]);
   assert.equal(await fs.readFile(path.join(root, "user.txt"), "utf8"), "keep");
   await initializeTentWorkspace(root);
-  assert.equal(await fs.readFile(path.join(root, ".tent/.gitignore"), "utf8"), "*\n");
+  assert.equal(
+    await fs.readFile(path.join(root, ".tent/.gitignore"), "utf8"),
+    "*\n/history.sqlite\n/history.sqlite-journal\n/history.sqlite-wal\n/history.sqlite-shm\n",
+  );
 });

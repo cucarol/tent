@@ -6,19 +6,6 @@ import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { TestContext } from "node:test";
 import type { FsAdapter } from "../src/core/store/adapter.js";
-import type { NodeFs } from "../src/fs/node-fs.js";
-import { withFileLock } from "../src/fs/file-lock.js";
-import { MUTATION_LOCK_PATH } from "../src/core/base/paths.js";
-
-/** Test serialization/CAS under slow Git I/O; production lock deadlines have separate tests. */
-export function extendTestLockWait(t: TestContext, adapter: NodeFs, systemRoot: string): void {
-  t.mock.method(adapter, "withLock", <T>(action: () => Promise<T>) =>
-    withFileLock(path.join(systemRoot, MUTATION_LOCK_PATH), async () => action(), {
-      waitMs: 60_000,
-      busyMessage: "Test writer did not release the mutation lock within 60 seconds",
-    }),
-  );
-}
 
 export async function makeTent(t: TestContext): Promise<string> {
   const dir = await fs.mkdtemp(path.join(testScratchRoot(), "tent-"));
@@ -36,18 +23,15 @@ export async function makeTent(t: TestContext): Promise<string> {
         ),
       );
   };
-  // System root marker: CLI must locate index.md and must not fall back to cwd.
-  await fs.writeFile(path.join(dir, "index.md"), '---\nokf_version: "0.2"\n---\n# Index\n');
-  await box("goal", "id: node-goalzone\ntype: goal");
-  await box("goal/挖新alpha", "id: node-g1\ntype: goal");
-  await box("goal/挖新alpha/写表达式", "id: node-g2\ntype: goal");
-  await box("prompt", "id: node-promptzone\ntype: prompt");
-  await box("prompt/表达式任务书", "id: node-p1\ntype: prompt", "给 executor 的任务");
-  await box("prompt/表达式任务书/草稿", "id: node-p2\ntype: prompt");
-  await box("output", "id: node-outzone\ntype: output");
-  await box("output/alpha仓库指针", "id: node-o1\ntype: output");
+  await box("goal", "id: node-goal00\ntype: goal");
+  await box("goal/找营地", "id: node-0000g1\ntype: goal");
+  await box("goal/找营地/装车", "id: node-0000g2\ntype: goal");
+  await box("goal/prompt", "id: node-prompt\ntype: goal");
+  await box("goal/prompt/装车清单", "id: node-0000p1\ntype: prompt", "先放帐篷和睡袋");
+  await box("goal/prompt/草稿", "id: node-0000p2\ntype: prompt");
+  await box("goal/营地地图", "id: node-0000o1\ntype: output");
   await fs.mkdir(path.join(dir, "temp"), { recursive: true });
-  await box("prompt/旧站资料", "id: node-a1\ntype: prompt");
+  await box("goal/prompt/路线资料", "id: node-0000a1\ntype: prompt");
   return dir;
 }
 

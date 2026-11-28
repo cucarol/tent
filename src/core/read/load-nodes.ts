@@ -1,86 +1,132 @@
 import path from "node:path";
-import type { CatalogNode, NodeCatalog } from "../graph/node-catalog.js";
-import { parseFrontmatter } from "../base/frontmatter.js";
-import { nodeNotePath } from "../base/paths.js";
+import type { LoadedTent } from "../store/tree.js";
 import { isUsableNode } from "../store/tree.js";
+import type { Node } from "../base/types.js";
 import { selectStopCoverage, type StopCoverageIndex } from "../return/stop-coverage.js";
+import { documentHeader } from "../graph/node-catalog.js";
+import { nodeOpening } from "./node-opening.js";
+import { nodeNotFound } from "../base/id.js";
 
 export type LoadedNode = {
   nodeId: string;
   name: string;
   path: string;
   type?: string;
-  description?: string;
+  opening?: string;
 };
 
-function loaded(node: CatalogNode, systemRoot: string): LoadedNode {
-  let description: unknown;
-  try {
-    description = parseFrontmatter(node.header).data.description;
-  } catch {
-    // The catalog already marks an unreadable header; a pointer needs no description.
-  }
+type ReadFile = (file: string) => Promise<string>;
+
+async function loaded(node: Node, systemRoot: string, readFile: ReadFile): Promise<LoadedNode> {
+  const raw = await readFile(node.file);
+  const opening = nodeOpening(raw.slice(documentHeader(raw).length));
   return {
-    nodeId: node.nodeId,
+    nodeId: node.id,
     name: node.name,
-    path: path.resolve(systemRoot, nodeNotePath(node.path)),
-    ...(node.type ? { type: node.type } : {}),
-    ...(typeof description === "string" && description.trim()
-      ? { description: description.trim() }
-      : {}),
+    type: node.type,
+    path: path.resolve(systemRoot, node.file),
+    ...(opening ? { opening } : {}),
   };
 }
 
-/** Nodes covering the files, whole or by any section, then the direct prompts of each and of every goal above it, nearest first. */
-export function selectLoadNodes(
-  catalog: NodeCatalog,
+export function nodesAbove(nearest: readonly Node[], seen = new Set<string>()) {
+  const nodes: Node[] = [];
+  const add = (node: Node) => {
+    if (seen.has(node.id) || !isUsableNode(node)) return;
+    seen.add(node.id);
+    nodes.push(node);
+  };
+  let level = [...nearest];
+  const visited = new Set<Node>();
+  while (level.length) {
+    const next: Node[] = [];
+    for (const goal of level) {
+      if (visited.has(goal)) continue;
+      visited.add(goal);
+      add(goal);
+      for (const child of goal.children) if (child.type === "prompt") add(child);
+      if (goal.parent) next.push(goal.parent);
+    }
+    level = next;
+  }
+  return nodes;
+}
+
+export function nodesAboveCovering(covering: readonly Node[], seen?: Set<string>) {
+  const nearest = covering.flatMap((node) => {
+    const goal = node.type === "goal" ? node : node.parent;
+    return goal ? [goal] : [];
+  });
+  return nodesAbove(nearest, seen);
+}
+
+export async function selectLoadFiles(
+  tree: LoadedTent,
   index: StopCoverageIndex,
   systemRoot: string,
   files: readonly string[],
-): { covering: LoadedNode[]; prompts: LoadedNode[] } {
-  const covering = selectStopCoverage(index, files, "all").flatMap((pointer) => {
-    const node = catalog.byId.get(pointer.nodeId);
-    return node ? [node] : [];
-  });
-  const seen = new Set(covering.map((node) => node.nodeId));
-  const prompts: CatalogNode[] = [];
-  for (const node of covering) {
-    let governing: CatalogNode | undefined = node;
-    while (governing) {
-      if (governing === node || governing.type === "goal")
-        for (const id of governing.childNodeIds) {
-          const child = catalog.byId.get(id);
-          if (
-            !child ||
-            seen.has(id) ||
-            child.type !== "prompt" ||
-            !isUsableNode(catalog.tree.byPath.get(child.path)!)
-          )
-            continue;
-          seen.add(id);
-          prompts.push(child);
-        }
-      governing = governing.parentNodeId ? catalog.byId.get(governing.parentNodeId) : undefined;
-    }
-  }
-  return {
-    covering: covering.map((node) => loaded(node, systemRoot)),
-    prompts: prompts.map((node) => loaded(node, systemRoot)),
-  };
+  readFile: ReadFile,
+) {
+  const covering = selectStopCoverage(index, files, "all").map((node) =>
+    tree.byId.get(node.nodeId)!,
+  );
+  const seen = new Set(covering.map((node) => node.id));
+  const ancestors = covering.length ? nodesAboveCovering(covering, seen) : nodesAbove(tree.roots);
+  const [loadedCovering, loadedAbove] = await Promise.all([
+    Promise.all(covering.map((node) => loaded(node, systemRoot, readFile))),
+    Promise.all(ancestors.map((node) => loaded(node, systemRoot, readFile))),
+  ]);
+  return { covering: loadedCovering, above: loadedAbove };
 }
 
-const line = (node: LoadedNode) =>
-  `- ${node.name}${node.type ? ` (${node.type})` : ""}: ${node.path}${node.description ? ` — ${node.description}` : ""}`;
+export async function selectLoadNode(
+  tree: LoadedTent,
+  systemRoot: string,
+  id: string,
+  readFile: ReadFile,
+) {
+  const node = tree.byId.get(id);
+  if (!node || !isUsableNode(node)) throw nodeNotFound(id);
+  const under = node.children.filter(isUsableNode);
+  const ancestors = nodesAbove(
+    node.parent ? [node.parent] : [],
+    new Set([id, ...under.map((child) => child.id)]),
+  );
+  const [loadedNode, loadedUnder, loadedAbove] = await Promise.all([
+    loaded(node, systemRoot, readFile),
+    Promise.all(under.map((child) => loaded(child, systemRoot, readFile))),
+    Promise.all(ancestors.map((parent) => loaded(parent, systemRoot, readFile))),
+  ]);
+  return { node: loadedNode, under: loadedUnder, above: loadedAbove };
+}
 
-export function formatLoadNodes(
+function line(node: LoadedNode): string {
+  return (
+    node.name + " (" + node.type + "): " + node.path + (node.opening ? " — " + node.opening : "")
+  );
+}
+
+function block(heading: string, nodes: readonly LoadedNode[]) {
+  return nodes.length ? [heading + "\n" + nodes.map((node) => "- " + line(node)).join("\n")] : [];
+}
+
+export function formatLoadFiles(
   files: readonly string[],
-  result: { covering: readonly LoadedNode[]; prompts: readonly LoadedNode[] },
-): string {
-  if (!result.covering.length) return `No Tent Node covers ${files.join(", ")}.`;
+  result: Awaited<ReturnType<typeof selectLoadFiles>>,
+) {
+  const names = files.join(", ");
   return [
-    `These Tent Nodes cover ${files.join(", ")}:\n` + result.covering.map(line).join("\n"),
-    ...(result.prompts.length
-      ? ["Prompts above them, nearest first:\n" + result.prompts.map(line).join("\n")]
-      : []),
+    ...(result.covering.length
+      ? block("These Tent Nodes cover " + names + ":", result.covering)
+      : ["No Tent Node covers " + names + "."]),
+    ...block("Above them, nearest first:", result.above),
+  ].join("\n\n");
+}
+
+export function formatLoadNode(result: Awaited<ReturnType<typeof selectLoadNode>>) {
+  return [
+    line(result.node),
+    ...block("Under it:", result.under),
+    ...block("Above it, nearest first:", result.above),
   ].join("\n\n");
 }

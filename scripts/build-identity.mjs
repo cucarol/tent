@@ -2,9 +2,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 
-/** Capture a build session's checkout and start time; watch rebuilds share the session. */
 export function buildIdentity(root) {
   const { version } = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+  if (typeof version !== "string" || !version) throw new Error("package.json version is missing");
   const git = (args) => {
     if (!existsSync(path.join(root, ".git"))) return null;
     const result = spawnSync("git", ["-C", root, ...args], {

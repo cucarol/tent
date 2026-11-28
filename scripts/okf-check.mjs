@@ -19,7 +19,6 @@ export function pinnedOkfSpec(file = PINNED_SPEC) {
   return { version, source };
 }
 
-// OKF 结构合规与 Tent 链接完整性独立报告；断链不使 OKF 文档失去合规性。
 export function validateBundle(bundle, { workspace = false } = {}) {
   const root = path.resolve(bundle);
   const pinned = pinnedOkfSpec();
@@ -30,7 +29,11 @@ export function validateBundle(bundle, { workspace = false } = {}) {
   const reportError = (file, rule, message) => errors.push({ file, rule, message });
   const walk = (directory) => {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-      if (workspace && directory === root && RUNTIME_DIRS.has(entry.name)) continue;
+      if (
+        entry.name.startsWith(".") ||
+        (workspace && directory === root && RUNTIME_DIRS.has(entry.name))
+      )
+        continue;
       const full = path.join(directory, entry.name);
       if (entry.isDirectory()) walk(full);
       else if (entry.isFile() && entry.name.endsWith(".md")) files.push(full);
@@ -44,7 +47,6 @@ export function validateBundle(bundle, { workspace = false } = {}) {
     try {
       const raw = new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(full));
       const opening = /^---[\t ]*\r?\n/.exec(raw);
-      let metadata;
       body = raw;
       if (opening) {
         const closing = /^---[\t ]*(?:\r?\n|$)/gm;
@@ -54,29 +56,12 @@ export function validateBundle(bundle, { workspace = false } = {}) {
         const document = parseDocument(raw.slice(opening[0].length, end.index));
         if (document.errors.length) throw new Error(document.errors[0].message);
         if (!isMap(document.contents)) throw new Error("Frontmatter must be a YAML mapping");
-        metadata = document.toJS({ maxAliasCount: 100 });
         body = raw.slice(end.index + end[0].length);
       }
-      if (basename === "index.md") {
-        if (
-          metadata &&
-          (file !== "index.md" || Object.keys(metadata).some((key) => key !== "okf_version"))
-        ) {
-          reportError(
-            file,
-            "§8",
-            "Only the bundle-root index may contain frontmatter, with okf_version only",
-          );
-        }
-      } else if (basename === "log.md") {
-        if (metadata)
-          reportError(
-            file,
-            "§9",
-            "log.md uses dated Markdown entries, without concept frontmatter",
-          );
-      } else if (!metadata || typeof metadata.type !== "string" || !metadata.type.trim()) {
-        reportError(file, "§4.1", "Concept requires YAML frontmatter with a non-empty string type");
+      if (opening && basename === "index.md" && file !== "index.md") {
+        reportError(file, "§8", "Only the bundle-root index may contain frontmatter");
+      } else if (opening && basename === "log.md") {
+        reportError(file, "§9", "log.md uses dated Markdown entries, without concept frontmatter");
       }
     } catch (error) {
       reportError(file, "§4", error.message);

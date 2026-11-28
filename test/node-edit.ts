@@ -1,21 +1,15 @@
 import { isDeepStrictEqual } from "node:util";
 import type { FsAdapter } from "../src/core/store/adapter.js";
-import { documentLifecycle } from "../src/core/base/document-status.js";
 import { parseFrontmatter, serializeFrontmatter } from "../src/core/base/frontmatter.js";
-import { nodeNotePath } from "../src/core/base/paths.js";
 import { loadNodeCatalog } from "../src/core/graph/node-catalog.js";
 import { assertNodeEdit } from "../src/core/graph/node-document-write.js";
 import { captureNativeNodeEdits } from "../src/core/graph/node-native-capture.js";
 import type { OpsEnv } from "../src/core/graph/ops-context.js";
-import {
-  withNodeBatchMutation,
-  writeNodesBatchUnlocked,
-  type NodeWriteBatchInput,
-} from "../src/core/write/node-write-batch.js";
+import { writeNodesBatch, type NodeWriteBatchInput } from "../src/core/write/node-write-batch.js";
 
 /** Saves a batch under the same lock and writer that `node create --draft` uses. */
 export const saveNodesBatch = (env: OpsEnv, input: NodeWriteBatchInput) =>
-  withNodeBatchMutation(env, () => writeNodesBatchUnlocked(env, input));
+  writeNodesBatch(env, input);
 
 async function latestVersion(fs: FsAdapter, path: string) {
   const version = (await fs.history.pathVersions(path)).latest;
@@ -34,7 +28,7 @@ export async function readNodeFile(
   if (options.capture) await captureNativeNodeEdits(fs);
   const node = (await loadNodeCatalog(fs)).byId.get(nodeId);
   if (!node) throw new Error(`Node not found: ${nodeId}`);
-  const path = nodeNotePath(node.path);
+  const path = node.file;
   const raw = await fs.readFile(path);
   const { data, body } = parseFrontmatter(raw);
   return {
@@ -44,7 +38,6 @@ export async function readNodeFile(
     raw,
     body,
     frontmatter: data,
-    ...documentLifecycle(data),
     ...(options.capture ? await latestVersion(fs, path) : {}),
   };
 }
@@ -66,7 +59,7 @@ function editedFile(previous: string, edit: NodeEdit) {
 export async function editNode(fs: FsAdapter, nodeId: string, edit: NodeEdit) {
   const current = await readNodeFile(fs, nodeId);
   const raw = editedFile(current.raw, edit);
-  assertNodeEdit(current.directory, current.raw, raw);
+  assertNodeEdit(current.raw, raw);
   if (raw !== current.raw) await fs.writeFile(current.path, raw);
   const { invalidNodes } = await captureNativeNodeEdits(fs);
   if (invalidNodes.length) throw new Error(invalidNodes.map(({ reason }) => reason).join("; "));

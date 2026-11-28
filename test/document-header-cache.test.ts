@@ -4,8 +4,6 @@ import { historyHead } from "./scratch.js";
 import { initializeFixtureHistory } from "./scratch.js";
 import assert from "node:assert/strict";
 import * as fs from "node:fs/promises";
-import fileSystem from "node:fs/promises";
-import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import {
@@ -19,7 +17,7 @@ import { contentEtag } from "../src/core/base/etag.js";
 import { deserialize } from "node:v8";
 import { runWorkspaceCommand } from "../src/cli/workspace-commands.js";
 import { scaffoldInWorkspace } from "./scaffold.js";
-import { testScratchRoot } from "./scratch.js";
+import { initializeFixtureRepository, testScratchRoot } from "./scratch.js";
 
 async function fixture(t: TestContext) {
   const root = await fs.mkdtemp(path.join(testScratchRoot(), "header-cache-"));
@@ -98,9 +96,8 @@ test("parallel cache scopes keep their own observed headers", async () => {
 
 test("disk cache is disposable, preserves other headers during narrow reads and tolerates blocked writes", async (t) => {
   const root = await fixture(t);
-  const directory = path.join(root, ".git", "tent-material-cache");
+  const directory = path.join(root, "temp", "tent-material-cache");
   const file = path.join(directory, "document-headers.bin");
-  await fs.mkdir(path.join(root, ".git"));
   const read = () => withDocumentHeaderCache(root, async () => parseFrontmatter(prefix + "body"));
   const cold = await read();
   const bytes = await fs.readFile(file);
@@ -137,53 +134,11 @@ test("disk cache is disposable, preserves other headers during narrow reads and 
   assert.deepEqual(await fs.readdir(directory), ["document-headers.bin"]);
 });
 
-test("mutation shares nested header caches but discards surrounding live observations", async (t) => {
-  const root = await fixture(t);
-  await scaffoldInWorkspace(root, {
-    name: "Cache",
-    nodes: [{ id: "node-cachetest", name: "Fact", type: "prompt", body: "old body" }],
-  });
-  const system = path.join(root, ".tent");
-  await initializeFixtureHistory(system);
-  await captureFixtureDocuments(system);
-  const adapter = openTestFs(system);
-  t.after(() => adapter.close());
-  const filename = path.join(system, "Fact/Fact.md");
-  const original = await fs.readFile(filename, "utf8");
-  const cache = path.join(system, ".git/tent-material-cache/document-headers.bin");
-  const readFile = fileSystem.readFile;
-  let cacheReads = 0;
-  const mocked = t.mock.method(fileSystem, "readFile", (...args: Parameters<typeof readFile>) => {
-    if (String(args[0]) === cache) cacheReads++;
-    return readFile(...args);
-  });
-  syncBuiltinESMExports();
-  t.after(() => {
-    mocked.mock.restore();
-    syncBuiltinESMExports();
-  });
-  await adapter.withLock(async () => {
-    parseFrontmatter(original).data.id = "node-localmutation";
-    await adapter.observationScope(async () => {
-      assert.equal(parseFrontmatter(original).data.id, "node-cachetest");
-    });
-  });
-  assert.equal(cacheReads, 1, "nested same-root observations load the header cache once");
-  await adapter.observationScope(async () => {
-    assert.equal(await adapter.readFile("Fact/Fact.md"), original);
-    const edited = original.replace("old body", "new body");
-    await fs.writeFile(filename, edited);
-    await adapter.withLock(async () => {
-      assert.equal(await adapter.readFile("Fact/Fact.md"), edited);
-    });
-  });
-});
-
 test("a damaged header cache does not stop a capture", async (t) => {
   const root = await fixture(t);
   await scaffoldInWorkspace(root, {
     name: "Cache",
-    nodes: [{ id: "node-cachetest", name: "Fact", type: "prompt", body: "original" }],
+    nodes: [{ id: "node-cache0", name: "Fact", type: "goal", body: "original" }],
   });
   const system = path.join(root, ".tent");
   await initializeFixtureHistory(system);
@@ -192,13 +147,13 @@ test("a damaged header cache does not stop a capture", async (t) => {
   t.after(() => adapter.close());
   const original = await adapter.readFile("Fact/Fact.md");
   const before = await adapter.history.currentCommit();
-  await adapter.withLock(async () => {
-    assert.equal(parseFrontmatter(original).data.id, "node-cachetest");
+  await adapter.observationScope(async () => {
+    assert.equal(parseFrontmatter(original).data.id, "node-cache0");
   });
-  await fs.writeFile(path.join(system, ".git/tent-material-cache/document-headers.bin"), "bad");
+  await fs.writeFile(path.join(system, "temp/tent-material-cache/document-headers.bin"), "bad");
   const raw = original.replace("original", "changed body with the same header");
-  const result = await adapter.withLock(() =>
-    adapter.history.captureUnlocked([{ path: "Fact/Fact.md", raw }]),
+  const result = await adapter.observationScope(() =>
+    adapter.history.capture([{ path: "Fact/Fact.md", raw }]),
   );
   assert.ok(result.commit && result.commit !== before);
   assert.equal(await adapter.history.read({ commit: result.commit, path: "Fact/Fact.md" }), raw);
@@ -206,15 +161,21 @@ test("a damaged header cache does not stop a capture", async (t) => {
 
 test("warm check observes same-size native edits and bad headers without changing authority on a hit", async (t) => {
   const root = await fixture(t);
-  await scaffoldInWorkspace(root, {
-    name: "Cache",
-    nodes: [{ id: "node-cachetest", name: "Fact", type: "prompt", body: "old body" }],
-  });
+  initializeFixtureRepository(root);
+  await scaffoldInWorkspace(root, { name: "Cache" });
   const system = path.join(root, ".tent");
-  await initializeFixtureHistory(system);
+  const adapter = openTestFs(system);
+  await adapter.writeFile(
+    "Top/Top.md",
+    serializeFrontmatter({ id: "node-top000", type: "goal" }, ""),
+  );
+  await adapter.writeFile(
+    "Top/Fact/Fact.md",
+    serializeFrontmatter({ id: "node-cache0", type: "prompt" }, "old body"),
+  );
   await captureFixtureDocuments(system);
-  const file = path.join(system, "Fact", "Fact.md");
-  const cache = path.join(system, ".git", "tent-material-cache", "document-headers.bin");
+  const file = path.join(system, "Top", "Fact", "Fact.md");
+  const cache = path.join(system, "temp", "tent-material-cache", "document-headers.bin");
   const check = () => runWorkspaceCommand("check", ["--json"], { workspace: root });
   const first = await check();
   assert.equal(first.exitCode, 0, first.stderr || first.stdout);
@@ -231,7 +192,7 @@ test("warm check observes same-size native edits and bad headers without changin
   const after = await check();
   assert.equal(after.exitCode, 0, after.stderr || after.stdout);
   const catalog = await loadNodeCatalog(openTestFs(system));
-  assert.equal(catalog.byId.get("node-cachetest")?.type, "output");
+  assert.equal(catalog.byId.get("node-cache0")?.type, "output");
   assert.equal(await fs.readFile(file, "utf8"), edited);
   assert.notEqual(await historyHead(system), head);
   const retained = await historyHead(system);

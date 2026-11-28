@@ -1,12 +1,11 @@
 import { rewriteMarkdownDestinations } from "../base/links.js";
-import { materialOccurrences } from "../base/material.js";
 import { makeUniqueNodeId } from "../base/id.js";
 import type { OpsEnv } from "../graph/ops-context.js";
 import { loadNodeCatalog } from "../graph/node-catalog.js";
+import { CommandDiagnostic } from "../base/validation-message.js";
 import {
   nodeWriteBatchInputSchema,
-  withNodeBatchMutation,
-  writeNodesBatchUnlocked,
+  writeNodesBatch,
   type NodeWriteBatchInput,
   type NodeWriteBatchResult,
 } from "./node-write-batch.js";
@@ -16,116 +15,102 @@ export interface NodeDraftStore {
 }
 type DraftCreate = NodeWriteBatchInput["items"][number];
 
-/** Rewrite recognized input addresses only; labels and arbitrary prose keep their bytes. */
 function replaceReferences(items: DraftCreate[], ids: ReadonlyMap<string, string>) {
-  const address = (value: string): string | undefined => {
-    const match = /^([^?#]+)(.*)$/.exec(value);
-    const id = match && ids.get(match[1]!);
-    return id ? id + match![2] : undefined;
-  };
   for (const item of items) {
     if (item.parent) item.parent = ids.get(item.parent) ?? item.parent;
-    for (const occurrence of materialOccurrences(item)) {
-      const next = address(occurrence.resource);
-      if (next === undefined) continue;
-      if (occurrence.field === "resource") item.resource = next;
-      else item.sources![occurrence.index!]!.resource = next;
-    }
-    if (item.body !== undefined) item.body = rewriteMarkdownDestinations(item.body, address);
+    if (item.body !== undefined)
+      item.body = rewriteMarkdownDestinations(item.body, (target) => ids.get(target));
   }
 }
 
-/** Batch refs an entry's materials and body links name, without the leading @. */
-function draftRefs(item: DraftCreate): string[] {
-  const found: string[] = [];
-  const visit = (value: string) => {
-    if (value.startsWith("@")) found.push(value.slice(1).split(/[?#]/, 1)[0]!);
-    return undefined;
-  };
-  for (const occurrence of materialOccurrences(item)) visit(occurrence.resource);
-  if (item.body !== undefined) rewriteMarkdownDestinations(item.body, visit);
-  return found;
-}
-
-/** Stable create IDs make every interrupted step resumable through the same ordinary draft. */
-export function writeNodesDraft(
+export async function writeNodesDraft(
   env: OpsEnv,
   supplied: unknown,
   store: NodeDraftStore,
-  prepareInput: (input: NodeWriteBatchInput) => Promise<NodeWriteBatchInput> = async (input) =>
-    input,
 ): Promise<NodeWriteBatchResult> {
-  return withNodeBatchMutation(env, async () => {
-    const parsed = nodeWriteBatchInputSchema.parse(supplied);
-    const items = parsed.items;
-    const catalog = await loadNodeCatalog(env.fs);
-    const refs = new Map<string, DraftCreate>();
-    const reserved = new Set([...catalog.byPath.values()].map((node) => node.nodeId));
-    const draftIds = new Set<string>();
-    for (const item of items) {
-      if (refs.has(item.ref)) throw new Error(`Duplicate batch ref: @${item.ref}`);
-      refs.set(item.ref, item);
-      if (item.id) {
-        if (draftIds.has(item.id)) throw new Error(`Duplicate draft Node id: ${item.id}`);
-        draftIds.add(item.id);
-        reserved.add(item.id);
-      }
-    }
-    const saved = new Map<DraftCreate, NodeWriteBatchResult["results"][number]>();
-    for (const item of items) {
-      if (!item.id) continue;
-      const live = catalog.byId.get(item.id);
-      if (!live) continue;
-      saved.set(item, { nodeId: live.nodeId, path: live.path });
-    }
-    // Identity replay is decisive even if the saved entry's draft body was later blanked.
-    const selected = items.filter((item) => saved.has(item) || (item.body ?? "").trim());
-    if (!selected.length) return { results: [] };
-    const selectedSet = new Set(selected);
-    for (const item of selected) {
-      if (saved.has(item) || !item.parent?.startsWith("@")) continue;
-      const parent = refs.get(item.parent.slice(1));
-      if (parent && !selectedSet.has(parent))
-        throw new Error(
-          `Draft parent ${item.parent} has an empty body; fill its body, then run the same tent node create --draft command again.`,
-        );
-    }
-    for (const item of selected) {
-      if (saved.has(item)) continue;
-      for (const ref of draftRefs(item)) {
-        const target = refs.get(ref);
-        if (!target)
-          throw new Error(
-            `Draft entry @${item.ref} links @${ref}, which this draft does not hold; link a saved Node by its id, then run the same tent node create --draft command again.`,
-          );
-        if (!selectedSet.has(target))
-          throw new Error(
-            `Draft entry @${item.ref} links @${ref}, which has an empty body; fill its body, then run the same tent node create --draft command again.`,
-          );
-      }
-    }
-    let allocated = false;
-    for (const item of selected) {
-      if (item.id) continue;
-      item.id = makeUniqueNodeId(reserved, env.rand);
+  const parsed = nodeWriteBatchInputSchema.parse(supplied);
+  const items = parsed.items;
+  const catalog = await loadNodeCatalog(env.fs);
+  const refs = new Map<string, DraftCreate>();
+  const reserved = new Set([
+    ...(await env.fs.history.creationOrder()).keys(),
+    ...catalog.tree.duplicateIds,
+    ...[...catalog.byPath.values()].map((node) => node.nodeId),
+  ]);
+  const draftIds = new Set<string>();
+  for (const item of items) {
+    if (refs.has(item.ref)) throw new CommandDiagnostic(`Two entries share @${item.ref}.`);
+    refs.set(item.ref, item);
+    if (item.id) {
+      if (draftIds.has(item.id))
+        throw new CommandDiagnostic(`Two entries share the id ${item.id}.`);
+      draftIds.add(item.id);
       reserved.add(item.id);
-      allocated = true;
     }
-    // Retain every body before the first Node file can be written.
-    if (allocated) await store.publish({ items });
-    const savedRefs = new Map([...saved].map(([item, result]) => [`@${item.ref}`, result.nodeId]));
-    const pending = structuredClone(selected.filter((item) => !saved.has(item)));
-    replaceReferences(pending, savedRefs);
-    const written = pending.length
-      ? await writeNodesBatchUnlocked(env, await prepareInput({ items: pending }))
-      : { results: [] };
-    const resultsById = new Map(written.results.map((result) => [result.nodeId, result]));
-    const results = selected.map((item) => saved.get(item) ?? resultsById.get(item.id!)!);
-    const completeRefs = new Map(selected.map((item) => [`@${item.ref}`, item.id!]));
-    const remaining = structuredClone(items.filter((item) => !selectedSet.has(item)));
-    replaceReferences(remaining, completeRefs);
-    // Capture has committed. A failed consume retains the ID checkpoint for a safe retry.
-    await store.publish({ items: remaining });
-    return { ...written, results };
-  });
+  }
+  const saved = new Map<DraftCreate, NodeWriteBatchResult["results"][number]>();
+  for (const item of items) {
+    if (!item.id) continue;
+    const live = catalog.byId.get(item.id);
+    if (!live) continue;
+    saved.set(item, { nodeId: live.nodeId, path: live.path });
+  }
+  const eligible = new Map<DraftCreate, boolean>();
+  function ready(item: DraftCreate): boolean {
+    if (eligible.has(item)) return eligible.get(item)!;
+    if (saved.has(item)) return true;
+    eligible.set(item, false);
+    if (!item.body?.trim()) return false;
+    const parent = item.parent;
+    const parentReady = !parent
+      ? item.type === "goal"
+      : parent.startsWith("@")
+        ? !!refs.get(parent.slice(1)) && ready(refs.get(parent.slice(1))!)
+        : catalog.byId.has(parent);
+    eligible.set(item, parentReady);
+    return parentReady;
+  }
+  const selected = items.filter(ready);
+  if (!selected.length) return { results: [] };
+  const selectedSet = new Set(selected);
+  let allocated = false;
+  function allocate(item: DraftCreate) {
+    if (item.id) return;
+    item.id = makeUniqueNodeId(reserved, env.rand);
+    reserved.add(item.id);
+    allocated = true;
+  }
+  const links = new Map<string, string>();
+  for (const item of selected) {
+    allocate(item);
+    if (saved.has(item)) continue;
+    rewriteMarkdownDestinations(item.body!, (target) => {
+      if (!target.startsWith("@")) return;
+      const linked = refs.get(target.slice(1));
+      if (!linked) throw new CommandDiagnostic(`No entry ${target}.`);
+      allocate(linked);
+      links.set(target, linked.id!);
+      return undefined;
+    });
+  }
+  const savedRefs = new Map([...saved].map(([item, result]) => ["@" + item.ref, result.nodeId]));
+  const pending = structuredClone(selected.filter((item) => !saved.has(item)));
+  replaceReferences(pending, savedRefs);
+  for (const item of pending)
+    item.body = rewriteMarkdownDestinations(item.body!, (target) => links.get(target));
+  const written = pending.length
+    ? await writeNodesBatch(
+        env,
+        { items: pending },
+        allocated ? () => store.publish({ items }) : undefined,
+      )
+    : { results: [] };
+  const resultsById = new Map(written.results.map((result) => [result.nodeId, result]));
+  const results = selected.map((item) => saved.get(item) ?? resultsById.get(item.id!)!);
+  const completeRefs = new Map(selected.map((item) => [`@${item.ref}`, item.id!]));
+  const remaining = structuredClone(items.filter((item) => !selectedSet.has(item)));
+  replaceReferences(remaining, completeRefs);
+  // Capture has committed. A failed consume retains the ID checkpoint for a safe retry.
+  await store.publish({ items: remaining });
+  return { ...written, results };
 }

@@ -2,10 +2,8 @@ import type { GraphCheckIssue, GraphCheckResult } from "./graph-check.js";
 
 export type NodeWriteProblem =
   | ({ category: "issue" } & GraphCheckIssue)
-  | ({ category: "notice" } & GraphCheckResult["notices"][number])
   | ({ category: "error" } & GraphCheckResult["errors"][number]);
 
-/** Shared human receipt for CLI writes and native write Hooks. */
 export function formatNodeWriteProblems(
   problems: readonly NodeWriteProblem[],
   textByteLimit?: number,
@@ -15,10 +13,8 @@ export function formatNodeWriteProblems(
   for (const problem of problems) {
     const detail =
       problem.category === "issue"
-        ? `${problem.kind}: ${"target" in problem ? problem.target : "state" in problem ? problem.state : (problem.resource ?? problem.field)} — ${problem.reason}`
-        : problem.category === "notice"
-          ? `${problem.resource ?? problem.field ?? "Material"} — ${problem.reason}`
-          : problem.reason;
+        ? `${problem.kind}: ${"target" in problem ? problem.target : problem.file} — ${problem.reason}`
+        : problem.reason;
     const lines = grouped.get(problem.path) ?? [];
     if (!lines.includes(detail)) lines.push(detail);
     grouped.set(problem.path, lines);
@@ -37,7 +33,7 @@ export function formatNodeWriteProblems(
       group.lines.push(`- ${entry.detail}`);
     }
     if (omitted && groups.length)
-      groups.at(-1)!.lines.push(`${omitted} more problems: tent workspace check --json`);
+      groups.at(-1)!.lines.push(`${omitted} more problems: tent check --json`);
     return groups
       .map(
         ({ file, lines }) =>

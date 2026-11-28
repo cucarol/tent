@@ -1,35 +1,52 @@
 import path from "node:path";
 import fs from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { observeTentSystemRoot } from "../core/workspace/status.js";
-import { workspaceRootFromSystemRoot, nodeNotePath } from "../core/base/paths.js";
+import { findTentSystemRoot } from "../core/workspace/status.js";
+import { workspaceRootFromSystemRoot } from "../core/base/paths.js";
 import { createTurnPathResolver } from "../core/workspace/git-checkout.js";
 import { observeStopChanges } from "../fs/stop-snapshot.js";
-import { loadStopCoverage } from "../fs/stop-coverage.js";
 import {
-  selectStopCoverage,
-  formatStopCoverage,
+  buildStopCoverageIndex,
+  stopCoverageByFile,
+  formatStopProblems,
   stopCoverageSections,
 } from "../core/return/stop-coverage.js";
 import { changedSections, settleSections } from "../fs/section-fingerprints.js";
-import { captureNativeNodeEdits } from "../core/graph/node-native-capture.js";
-import { changedGoals } from "../core/return/stop-goals.js";
+import { captureNativeEdits } from "../core/graph/node-native-capture.js";
 import { checkNodeWriteProblems } from "../fs/node-write-problems.js";
 import { withFileLock } from "../fs/file-lock.js";
 import { NodeFs } from "../fs/node-fs.js";
-export type TurnHookInput = { eventName: unknown; cwd: unknown; stopHookActive?: unknown };
-/** The host owns only its native envelope. Adjacent Stops observe one checkout. */
+import { SqliteDocumentHistory } from "../fs/sqlite-history.js";
+import { crossAgent } from "../fs/cross-agent.js";
+export type TurnHookInput = {
+  eventName: unknown;
+  cwd: unknown;
+  workspace?: string;
+  stopHookActive?: unknown;
+  sessionId?: unknown;
+  lastMessage?: string;
+  title?: string | null;
+};
+
+// A Codex hook's environment does not name its thread, so the session is looked up by id.
+async function hostTitle(host: string, session: string, folder: string, signal: AbortSignal) {
+  const live = await crossAgent().list(folder, signal);
+  return live?.find((s) => s.host === host && s.id === session)?.name || null;
+}
+
 export async function runTurnHook(
-  _host: string,
+  host: string,
   input: TurnHookInput,
-  serialize: (reason: string) => string,
+  serialize: (reason: string) => string | Promise<string>,
 ): Promise<string> {
   if (input.eventName !== "Stop" || typeof input.cwd !== "string") return "{}\n";
-  const { systemRoot } = await observeTentSystemRoot(input.cwd);
+  const session = typeof input.sessionId === "string" && input.sessionId ? input.sessionId : null;
+  const cwd = input.workspace ?? input.cwd;
+  const systemRoot = await findTentSystemRoot(cwd);
   if (!systemRoot) return "{}\n";
   const workspaceRoot = workspaceRootFromSystemRoot(systemRoot);
   if (!workspaceRoot) return "{}\n";
-  const resolver = await createTurnPathResolver(workspaceRoot, input.cwd);
+  const resolver = await createTurnPathResolver(workspaceRoot, cwd);
   if (!resolver.checkoutRoot || !resolver.checkoutWorkspaceRoot) return "{}\n";
   const checkout = await fs.realpath(resolver.checkoutRoot);
   const checkoutWorkspace = await fs.realpath(resolver.checkoutWorkspaceRoot);
@@ -49,126 +66,92 @@ export async function runTurnHook(
   return withFileLock(
     `${sectionRoot}.lock`,
     async () => {
-      const adapter = new NodeFs(systemRoot);
-      // Capture keeps its own adapter so its invalid-edit marks cannot reach the coverage read.
-      const captureFs = new NodeFs(systemRoot);
+      const store = new SqliteDocumentHistory(systemRoot);
+      const adapter = new NodeFs(systemRoot, store);
+      const followsStop = input.stopHookActive === true;
+      const asking = new AbortController();
+      const title: Promise<string | null> =
+        input.title !== undefined
+          ? Promise.resolve(input.title)
+          : session
+            ? hostTitle(host, session, checkout, asking.signal)
+            : Promise.resolve(null);
+      const observing = observeStopChanges(systemRoot, checkout);
+      const checkoutState = observing.then(
+        () => undefined,
+        () => undefined,
+      );
       try {
-        const [snapshotResult, coverageResult, captureResult] = await Promise.allSettled([
-          observeStopChanges(systemRoot, checkout),
-          loadStopCoverage(systemRoot, workspaceRoot, adapter),
-          captureNativeNodeEdits(captureFs),
-        ]);
-        if (snapshotResult.status === "rejected") throw snapshotResult.reason;
-        if (coverageResult.status === "rejected") throw coverageResult.reason;
-        if (captureResult.status === "rejected") throw captureResult.reason;
-        const snapshot = snapshotResult.value;
-        const index = coverageResult.value;
-        const captured = captureResult.value;
-        adapter.invalidNodeEdits = captureFs.invalidNodeEdits;
-        const changedFiles = snapshot.files.flatMap((file) => {
-          const relative = local(file);
-          return relative === undefined ? [] : [relative];
+        const captured = await captureNativeEdits(adapter, async (changes, catalog) => {
+          const snapshot = await observing;
+          const index = buildStopCoverageIndex(catalog, systemRoot);
+          const changedFiles = snapshot.files.flatMap((file) => {
+            const relative = local(file);
+            return relative === undefined ? [] : [relative];
+          });
+          const sections = await changedSections(
+            systemRoot,
+            checkoutWorkspace,
+            stopCoverageSections(index, changedFiles),
+            (file) => snapshot.readPreviousFile(prefix + file),
+          );
+          const byFile = stopCoverageByFile(index, changedFiles, new Set(sections.changed.keys()));
+          const files = changedFiles.map((file) => ({
+            path: file,
+            nodes: (byFile.get(file) ?? []).map((node) => node.nodeId),
+          }));
+          const recording =
+            changes.length > 0 || files.length > 0 || (await store.hasUnclaimedEvents());
+          const { assignedEvents } = await store.capture(
+            changes,
+            { operation: "document.capture" },
+            {
+              checkout,
+              host,
+              session,
+              title: recording ? await title : null,
+              followsStop,
+              files,
+              lastMessage: input.lastMessage,
+            },
+          );
+          return { snapshot, sections, assignedEvents };
         });
-        const sections = await changedSections(
-          systemRoot,
-          checkoutWorkspace,
-          stopCoverageSections(index, changedFiles),
-          (file) => snapshot.readPreviousFile(prefix + file),
-        );
-        const invalid = new Set(
-          captured.invalidNodes.map((node) => path.resolve(workspaceRoot, node.path)),
-        );
-        const pointers = selectStopCoverage(
-          index,
-          changedFiles,
-          new Set(sections.changed.keys()),
-        ).filter((node) => !invalid.has(node.path));
-        const present = new Set(
-          [...captured.catalog.tree.byPath.values()].map((node) => nodeNotePath(node.path)),
-        );
-        const invalidNativePaths = new Set(captured.invalidNodes.map((node) => node.path.slice(6)));
+        const { snapshot, sections, assignedEvents } = captured.published;
+        const events = await store.changesForEvents(assignedEvents);
+        const edited = events
+          .flatMap((event) => event.changes.flatMap((change) => change.after?.path ?? []))
+          .filter((file) => !adapter.invalidNodeEdits?.has(file));
         const checked = await checkNodeWriteProblems(
           adapter,
-          workspaceRoot,
-          captured.changedNodePaths.filter(
-            (file) => present.has(file) && !invalidNativePaths.has(file),
-          ),
+          checkoutWorkspace,
+          edited,
           captured.catalog,
         );
-        const edited = new Set(captured.changedNodePaths.map((file) => `.tent/${file}`));
+        const problems = checked.map((problem) => ({
+          path: path.resolve(workspaceRoot, problem.path),
+          problem: problem.reason,
+        }));
         const nodeProblems: Record<string, string> = Object.create(null);
-        const invalidProblems = [];
-        for (const node of captured.invalidNodes) {
-          if (!edited.has(node.path)) continue;
-          const { fingerprint } = await adapter.readFrontmatterWithFingerprint(node.path.slice(6));
-          nodeProblems[node.path] = fingerprint;
-          if (snapshot.previousNodeProblems[node.path] !== fingerprint)
-            invalidProblems.push({
-              path: path.resolve(workspaceRoot, node.path),
-              problem: node.reason,
+        for (const document of captured.invalidNodes) {
+          const { fingerprint } = await adapter.readFrontmatterWithFingerprint(
+            document.path.slice(6),
+          );
+          nodeProblems[document.path] = fingerprint;
+          if (snapshot.previousNodeProblems[document.path] !== fingerprint)
+            problems.push({
+              path: path.resolve(workspaceRoot, document.path),
+              problem: document.reason,
             });
         }
-        // A listed Node whose file or section is gone: this turn's deletion or rename usually did it.
-        const listed = pointers
-          .map((node) => path.relative(systemRoot, node.path).split(path.sep).join("/"))
-          .filter(
-            (file) =>
-              present.has(file) && !invalidNativePaths.has(file) && !edited.has(`.tent/${file}`),
-          );
-        const references = (
-          await checkNodeWriteProblems(adapter, workspaceRoot, listed, captured.catalog)
-        )
-          .filter(
-            (problem) =>
-              problem.category === "issue" &&
-              (problem.kind === "missing-material-file" ||
-                problem.kind === "missing-material-section"),
-          )
-          .map((problem) => ({
-            key: `${problem.path}\n${problem.reason}`,
-            path: path.resolve(workspaceRoot, problem.path),
-            problem: problem.reason,
-          }));
-        // A Node this Stop did not check keeps its reported problems; one it checked keeps only today's.
-        const checkedPaths = new Set(listed.map((file) => `.tent/${file}`));
-        const remembered = [...snapshot.previousReferenceProblems].filter((key) => {
-          const node = key.slice(0, key.indexOf("\n"));
-          return !checkedPaths.has(node) && present.has(node.slice(6));
-        });
-        const problems = [
-          ...new Map(
-            [
-              ...invalidProblems,
-              ...checked.map((problem) => ({
-                path: path.resolve(workspaceRoot, problem.path),
-                problem: problem.reason,
-              })),
-              ...references
-                .filter(({ key }) => !snapshot.previousReferenceProblems.has(key))
-                .map((reference) => ({ path: reference.path, problem: reference.problem })),
-            ].map((problem) => [JSON.stringify(problem), problem]),
-          ).values(),
-        ];
-        const history = await adapter.history.currentCommit();
-        // A baseline the history no longer holds (a rebuilt Tent) starts over from this Stop.
-        const goals =
-          snapshot.previousHistory &&
-          history &&
-          (await adapter.history.isPublished(snapshot.previousHistory))
-            ? await changedGoals(adapter.history, systemRoot, snapshot.previousHistory, history)
-            : [];
-        const uncovered =
-          changedFiles.length > 0 && !selectStopCoverage(index, changedFiles, "all").length;
-        const output = formatStopCoverage(pointers, problems, { uncovered, goals });
+        const output = formatStopProblems(problems);
         await settleSections(systemRoot, checkoutWorkspace, sections);
-        await snapshot.settle({
-          nodeProblems,
-          history,
-          referenceProblems: [...remembered, ...references.map(({ key }) => key)],
-        });
-        return input.stopHookActive === true || !output ? "{}\n" : serialize(output);
+        await snapshot.settle(nodeProblems);
+        return output ? serialize(output) : "{}\n";
       } finally {
-        await Promise.all([adapter.close(), captureFs.close()]);
+        asking.abort();
+        await checkoutState;
+        await adapter.close();
       }
     },
     { waitMs: 8000, flush: false },

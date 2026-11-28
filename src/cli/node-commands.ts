@@ -1,12 +1,12 @@
 import { parseArgs } from "node:util";
-import { transactionResult } from "./transaction-result.js";
+import { adapterResult } from "./adapter-result.js";
 import { workspaceReadPaths } from "./read-paths.js";
 import { formatCliTime } from "./time-text.js";
 import { pageBounds, pageItems } from "./reader-page.js";
 import { cliErrorText, unknownCommandError, type ErrorContext } from "./error-text.js";
-import { isNodeId } from "../core/base/id.js";
-import { normalizeTagName } from "../core/base/tags.js";
-import { isNodeNotePath, nodeNotePath } from "../core/base/paths.js";
+import { invalidNodeIdText, isNodeId, nodeNotFound } from "../core/base/id.js";
+import { CommandDiagnostic } from "../core/base/validation-message.js";
+import { isNodeDocumentPath } from "../core/base/paths.js";
 import { formatNodeWriteProblems } from "../core/check/node-write-problems.js";
 import type { NodeFs } from "../fs/node-fs.js";
 export type NodeCommandOptions = {
@@ -18,98 +18,84 @@ export type NodeCommandOptions = {
 export type NodeCommandResult = { exitCode: number; stdout: string; stderr: string };
 const HELP: Record<string, string> = {
   create:
-    "tent node create <name> --type goal|prompt|output [--id node-ID] [--parent <nodeId|root>] [--description <text>] [--body <text>|-] [--resource <address>] [--source <address>]... [--tags a,b] [--json]\ntent node create --draft <file> [--json]",
-  rename: "tent node rename <nodeId> <new-name> [--json]",
-  move: "tent node move <nodeId> --parent <nodeId|root> [--json]",
-  archive: "tent node archive <nodeId> [--json]",
-  delete: "tent node delete <nodeId> [--json]",
+    "tent node create <name> --type goal|prompt|output [--parent <node-id>] [--body <text>|-] [--file <path>]... [--id <node-id>] [--json]\n       tent node create --draft <file> [--json]",
   history:
-    "tent node history <nodeId> [--limit <n>] [--start <n>] [--json]\ntent node history <nodeId> --version <version> [--json]",
+    "tent node history <node-id> [--limit <n>] [--start <n>] [--json]\n       tent node history <node-id> --version <version> [--json]",
 };
-export function nodeHelpText(sub?: string): string {
-  return (
-    (sub && HELP[sub] ? HELP[sub] : Object.values(HELP).join("\n")) +
-    "\n--workspace <path> picks the Workspace; --json prints JSON."
+const HELP_DESCRIPTION: Record<string, string> = {
+  create:
+    "create: adds one Node under --parent, or every filled entry of a draft that tent scan wrote; the entries left empty stay in the draft.",
+  history: "history: lists a Node's versions, oldest first; --version prints that version in full.",
+};
+const draftPathRequired = () =>
+  new CommandDiagnostic(
+    "--draft takes the path of a draft file.",
+    "tent node create --draft <file>",
   );
+export function nodeHelpText(sub?: string): string {
+  const commands =
+    sub && Object.prototype.hasOwnProperty.call(HELP, sub) ? [sub] : Object.keys(HELP);
+  return `Usage: ${commands.map((command) => HELP[command]).join("\n       ")}
+
+${commands.map((command) => HELP_DESCRIPTION[command]).join("\n")}
+--workspace <path> picks the Workspace; --json prints JSON.`;
 }
 export function runNodeCommand(
   sub: string,
   args: string[],
   globals: NodeCommandOptions = {},
 ): Promise<NodeCommandResult> {
-  return transactionResult((opened) => runNodeCommandOpened(sub, args, globals, opened));
+  return adapterResult((opened) => runNodeCommandOpened(sub, args, globals, opened));
 }
 async function runNodeCommandOpened(
   sub: string,
   args: string[],
   globals: NodeCommandOptions,
-  opened: (fs: NodeFs) => Promise<void>,
+  opened: (fs: NodeFs) => void,
 ): Promise<NodeCommandResult> {
   const errorContext: ErrorContext = { workspace: globals.workspace };
   try {
-    const { positionals, flags, sources } = parseFlags(args);
+    const { positionals, flags, files } = parseFlags(args);
     errorContext.workspace = flags.workspace ?? globals.workspace;
     if (flags.help === "true" || ["help", "--help", "-h"].includes(sub)) return printHelp(sub);
     if (!Object.prototype.hasOwnProperty.call(HELP, sub))
       throw unknownCommandError("tent node", sub, Object.keys(HELP));
     const allowed: Record<string, string[]> = {
-      create: ["id", "type", "parent", "body", "description", "resource", "tags", "draft"],
-      rename: [],
-      move: ["parent"],
-      archive: [],
-      delete: [],
+      create: ["id", "type", "parent", "body", "draft"],
       history: ["limit", "start", "version"],
     };
     if (
       Object.keys(flags).some((key) => !["json", "workspace", ...allowed[sub]!].includes(key)) ||
-      (sources.length && sub !== "create")
+      (files.length && sub !== "create")
     )
       return usage(nodeHelpText(sub));
     if (
       flags.draft !== undefined &&
       (positionals.length ||
-        sources.length ||
+        files.length ||
         Object.keys(flags).some((key) => !["draft", "json", "workspace"].includes(key)))
     )
       return usage(nodeHelpText("create"));
-    if (flags.draft !== undefined && !flags.draft.trim())
-      return usage("--draft requires a file path");
+    if (flags.draft !== undefined && !flags.draft.trim()) throw draftPathRequired();
     if (flags.version !== undefined && (flags.limit !== undefined || flags.start !== undefined))
       return usage("--version cannot be combined with --limit or --start");
     const json = globals.json === true || flags.json === "true";
-    const { resolveWorkspacePaths } = await import("./workspace-path.js");
+    const { resolveWorkspacePaths, workspaceRootInCheckout } = await import("./workspace-path.js");
     const { systemRoot, workspaceRoot } = await resolveWorkspacePaths({
       cwd: globals.cwd,
       workspace: flags.workspace ?? globals.workspace,
     });
-    errorContext.workspaceRoot = workspaceRoot;
-    const { NodeFs, SystemClock } = await import("../fs/node-fs.js");
+    const { NodeFs } = await import("../fs/node-fs.js");
     const fs = new NodeFs(systemRoot);
-    await opened(fs);
-    const { readWorkspaceSettings } = await import("../core/workspace/workspace-settings.js");
-    const { workspaceId } = await readWorkspaceSettings(fs);
-    if (!workspaceId)
-      throw new Error(
-        "Tent workspace identity is missing; explicitly initialize or convert this workspace",
-      );
+    opened(fs);
     await (await import("../core/graph/node-native-capture.js")).captureNativeNodeEdits(fs);
     const writtenNodePaths = new Set<string>();
-    const writeFile = fs.writeFile.bind(fs);
-    fs.writeFile = async (file, content) => {
-      await writeFile(file, content);
-      if (isNodeNotePath(file)) writtenNodePaths.add(file);
+    const createFile = fs.createFile.bind(fs);
+    fs.createFile = async (file, content) => {
+      await createFile(file, content);
+      if (isNodeDocumentPath(file)) writtenNodePaths.add(file);
     };
-    const env = { fs, clock: new SystemClock(), tentName: workspaceRoot, tentRoot: systemRoot };
-    const mutationPrint = async <T>(result: T, json: boolean, format: (value: T) => string) => {
-      const readable = workspaceReadPaths(result, workspaceRoot);
-      const { checkNodeWriteProblems } = await import("../fs/node-write-problems.js");
-      const problems = await checkNodeWriteProblems(fs, workspaceRoot, [...writtenNodePaths]);
-      return print({ ...readable, workspaceRoot, problems }, json, () =>
-        [format(readable), formatNodeWriteProblems(problems), `Workspace: ${workspaceRoot}`]
-          .filter(Boolean)
-          .join("\n"),
-      );
-    };
+    const env = { fs };
     switch (sub) {
       case "history": {
         const target = oneTarget(positionals, nodeHelpText("history"));
@@ -126,153 +112,74 @@ async function runNodeCommandOpened(
         }
         const { start, limit } = pageBounds(numberFlag(flags, "start"), numberFlag(flags, "limit"));
         const { items, total } = await fs.history.nodeVersionPage(nodeId, start, limit);
+        if (!total) throw nodeNotFound(nodeId);
         const result = pageItems(items, start, total);
-        return print(workspaceReadPaths(result, workspaceRoot), json, formatReader);
+        return print(workspaceReadPaths(result), json, formatReader);
       }
       case "create": {
+        const checkoutWorkspace = await workspaceRootInCheckout(workspaceRoot, globals.cwd);
+        const mutationPrint = async <T>(result: T, format: (value: T) => string) => {
+          const readable = workspaceReadPaths(result);
+          const { checkNodeWriteProblems } = await import("../fs/node-write-problems.js");
+          const problems = await checkNodeWriteProblems(fs, checkoutWorkspace, [
+            ...writtenNodePaths,
+          ]);
+          return print({ ...readable, workspaceRoot, problems }, json, () =>
+            [format(readable), formatNodeWriteProblems(problems), `Workspace: ${workspaceRoot}`]
+              .filter(Boolean)
+              .join("\n"),
+          );
+        };
         if (flags.draft !== undefined) {
           const path = await import("node:path");
           const { openNodeDraft } = await import("../fs/node-draft-consumption.js");
           const { writeNodesDraft } = await import("../core/write/node-write-draft.js");
-          const { validateBatchItemName } = await import("../core/write/node-write-batch.js");
-          const { workspaceMaterialFields } = await import("./material-input.js");
           const draft = await openNodeDraft(path.resolve(workspaceRoot, flags.draft), systemRoot);
-          const result = await writeNodesDraft(env, draft.input, draft.store, async (input) => {
-            const paths = new Map<string, string>();
-            const creates = new Map(
-              input.items.filter((item) => item.op === "create").map((item) => [item.ref, item]),
-            );
-            const visiting = new Set<string>();
-            async function locate(ref: string): Promise<string> {
-              if (paths.has(ref)) return paths.get(ref)!;
-              if (!ref.startsWith("@")) {
-                const result = await selectedPath(fs, ref);
-                paths.set(ref, result);
-                return result;
-              }
-              const item = creates.get(ref.slice(1));
-              if (!item) throw new Error(`Unknown batch ref: ${ref}`);
-              if (visiting.has(ref)) throw new Error(`Cyclic batch parent: ${ref}`);
-              visiting.add(ref);
-              const parent = item.parent ? await locate(item.parent) : "";
-              const name = validateBatchItemName(item.ref, item.name, parent);
-              const result = parent ? `${parent}/${name}` : name;
-              visiting.delete(ref);
-              paths.set(ref, result);
-              return result;
-            }
-            for (const item of input.items)
-              if (item.op === "create")
-                Object.assign(
-                  item,
-                  await workspaceMaterialFields(
-                    item,
-                    nodeNotePath(await locate(`@${item.ref}`)),
-                    workspaceRoot,
-                  ),
-                );
-            return input;
-          });
-          return mutationPrint(result, json, (value) =>
+          const result = await writeNodesDraft(env, draft.input, draft.store);
+          return mutationPrint(result, (value) =>
             value.results.map((item) => `${item.nodeId}  ${item.path}`).join("\n"),
           );
         }
-        const { materialFields } = await import("../core/base/material.js");
-        const { workspaceMaterialFields } = await import("./material-input.js");
-        const { validateNodeName } = await import("../core/store/scaffold.js");
         const { createNode } = await import("../core/graph/ops.js");
         const { loadNodeCatalog } = await import("../core/graph/node-catalog.js");
         const name = oneTarget(positionals, nodeHelpText(sub));
         if (typeof name !== "string") return name;
-        if (!flags.type) return usage("tent node create requires --type <type>");
+        if (!flags.type)
+          throw new CommandDiagnostic(
+            "tent node create requires --type <type>",
+            "tent node create --help",
+          );
         let body = flags.body;
         if (body === "-") body = globals.stdin ?? (await readStdin());
-        const parentPath =
-          !flags.parent || flags.parent === "root"
-            ? ""
-            : await selectedPath(fs, nodeRef(flags.parent));
-        const materials = await workspaceMaterialFields(
-          materialFields({
-            resource: flags.resource,
-            sources: sources.map((resource) => ({ resource })),
-          }),
-          nodeNotePath(
-            parentPath
-              ? `${parentPath}/${validateNodeName(name, parentPath)}`
-              : validateNodeName(name),
-          ),
-          workspaceRoot,
-        );
         const nodeId = await createNode(env, {
           id: flags.id,
           name,
           type: flags.type,
-          parentPath,
+          parentId: flags.parent ? nodeRef(flags.parent) : null,
           ...(body === undefined ? {} : { body }),
-          ...(flags.description === undefined ? {} : { description: flags.description }),
-          ...materials,
-          ...(flags.tags ? { tags: parseCsv(flags.tags).map(normalizeTagName) } : {}),
+          files,
         });
         const node = (await loadNodeCatalog(fs)).byId.get(nodeId)!;
         return mutationPrint(
-          { node: { nodeId, type: node.type, path: `.tent/${nodeNotePath(node.path)}` } },
-          json,
+          { node: { nodeId, type: node.type, path: `.tent/${node.file}` } },
           (value) => `Created ${formatNode(value)}`,
         );
-      }
-      case "rename": {
-        const { renameNode } = await import("../core/graph/rename-ops.js");
-        if (positionals.length !== 2) return usage("tent node rename <nodeId> <new-name> [--json]");
-        const result = await renameNode(env, nodeRef(positionals[0]), positionals[1]);
-        for (const [from, to] of Object.entries(result.pathMap))
-          if (from !== to) writtenNodePaths.add(nodeNotePath(to));
-        return await mutationPrint(result, json, (value) => `Renamed ${formatNode(value)}`);
-      }
-      case "move": {
-        const { moveNode } = await import("../core/graph/move-ops.js");
-        const target = oneTarget(
-          positionals,
-          "tent node move <nodeId> --parent <nodeId|root> [--json]",
-        );
-        if (typeof target !== "string" || !isNodeId(target)) {
-          return typeof target === "string"
-            ? usage("tent node move requires a stable node- id")
-            : target;
-        }
-        if (!Object.prototype.hasOwnProperty.call(flags, "parent")) {
-          return usage("tent node move <nodeId> --parent <nodeId|root> [--json]");
-        }
-        const parent = flags.parent;
-        const newParentId = !parent || parent === "root" ? null : parent;
-        if (newParentId && !isNodeId(newParentId)) {
-          return usage("tent node move --parent must be root or a stable node- id");
-        }
-        const result = await moveNode(env, target, newParentId);
-        for (const [from, to] of Object.entries(result.pathMap ?? {}))
-          if (from !== to) writtenNodePaths.add(nodeNotePath(to));
-        return await mutationPrint(result, json, () => `Moved ${target}`);
-      }
-      case "archive": {
-        const { archiveNode } = await import("../core/graph/node-lifecycle.js");
-        const target = oneTarget(positionals, `tent node ${sub} <nodeId> [--json]`);
-        if (typeof target !== "string") return target;
-        const result = await archiveNode(env, nodeRef(target));
-        return await mutationPrint(result, json, () => `Archived ${target}`);
-      }
-      case "delete": {
-        const { deleteNode } = await import("../core/graph/ops.js");
-        const target = oneTarget(positionals, "tent node delete <nodeId> [--json]");
-        if (typeof target !== "string") return target;
-        const result = await deleteNode(env, nodeRef(target));
-        return await mutationPrint(result, json, () => `Deleted ${target}`);
       }
     }
     return usage(nodeHelpText(sub));
   } catch (error) {
+    const diagnostic =
+      sub === "create" &&
+      (error as NodeJS.ErrnoException).code === "ERR_PARSE_ARGS_INVALID_OPTION_VALUE" &&
+      /^Option '--draft(?: <value>)?' argument (?:missing|is ambiguous)/.test(
+        (error as Error).message,
+      )
+        ? draftPathRequired()
+        : error;
     return {
       exitCode: 1,
       stdout: "",
-      stderr: cliErrorText(error, `tent node ${sub}`, errorContext) + "\n",
+      stderr: cliErrorText(diagnostic, `tent node ${sub}`, errorContext) + "\n",
     };
   }
 }
@@ -286,56 +193,30 @@ function parseFlags(args: string[]) {
     options: {
       help: { type: "boolean", short: "h" },
       json: { type: "boolean" },
-      source: { type: "string", multiple: true },
+      file: { type: "string", multiple: true },
       ...Object.fromEntries(
-        [
-          "workspace",
-          "id",
-          "type",
-          "parent",
-          "body",
-          "description",
-          "resource",
-          "tags",
-          "limit",
-          "start",
-          "draft",
-          "version",
-        ].map((key) => [key, { type: "string" as const }]),
+        ["workspace", "id", "type", "parent", "body", "limit", "start", "draft", "version"].map(
+          (key) => [key, { type: "string" as const }],
+        ),
       ),
     },
   });
-  const { source, ...rest } = values;
+  const { file, ...rest } = values;
   return {
     positionals,
     flags: Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, String(v)])),
-    sources: source ?? [],
+    files: file ?? [],
   };
 }
 function nodeRef(value: string): string {
-  if (!isNodeId(value)) throw new Error(`Expected canonical Node id (node-*): ${value}`);
+  if (!isNodeId(value)) throw new CommandDiagnostic(invalidNodeIdText(value));
   return value;
-}
-
-async function selectedPath(fs: NodeFs, id: string) {
-  const { loadNodeCatalog } = await import("../core/graph/node-catalog.js");
-  const node = (await loadNodeCatalog(fs)).byId.get(id);
-  if (!node) throw new Error(`Node not found: ${id}`);
-  return node.path;
 }
 
 function oneTarget(positionals: string[], help: string): string | NodeCommandResult {
   return positionals.length === 1 ? positionals[0] : usage(help);
 }
 
-function parseCsv(value: string | undefined) {
-  return (
-    value
-      ?.split(",")
-      .map((x) => x.trim())
-      .filter(Boolean) ?? []
-  );
-}
 function numberFlag(flags: Record<string, string>, key: string) {
   return flags[key] === undefined ? undefined : Number(flags[key]);
 }

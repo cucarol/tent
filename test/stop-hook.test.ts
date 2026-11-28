@@ -6,22 +6,19 @@ import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { syncBuiltinESMExports } from "node:module";
 import { promisify } from "node:util";
+import { runNodeCommand } from "../src/cli/node-commands.js";
 import { runTurnHook } from "../src/cli/turn-hook.js";
+import { runWorkspaceCommand } from "../src/cli/workspace-commands.js";
+import { loadNodeCatalog } from "../src/core/graph/node-catalog.js";
 import { captureNativeNodeEdits } from "../src/core/graph/node-native-capture.js";
 import { NodeFs } from "../src/fs/node-fs.js";
+import { SqliteDocumentHistory } from "../src/fs/sqlite-history.js";
 import { initializeTentWorkspace } from "../src/fs/workspace-init.js";
 import { openTestFs, removeTestFixture } from "./node-fs.js";
 
 const execute = promisify(execFile);
-const scratch = fileURLToPath(
-  new URL("../.scratch/converge-stop1103/stop-integration/", import.meta.url),
-);
+const scratch = fileURLToPath(new URL("../.scratch/stop-integration/", import.meta.url));
 const serialize = (reason: string) => JSON.stringify({ decision: "block", reason }) + "\n";
-const introduction = "Files changed this turn are covered by these Tent Nodes:\n";
-const instruction =
-  "\n\nCorrect each against what it records: a goal against what the user wants now, a prompt against the decisions made, an output against the workspace. Record anything lasting the turn settled. Leave a Node that still matches as it is, and if nothing changed say nothing about Tent: a check that changed nothing is noise to the user.";
-const uncovered =
-  "No Tent Node covers the files changed this turn. If the turn settled something a later session should start from — what the work is for, what was given to get there, or what came out — record it. Otherwise say nothing about Tent: a check that changed nothing is noise to the user.";
 
 async function git(root: string, ...args: string[]) {
   return (
@@ -54,9 +51,16 @@ async function fixture(t: TestContext, repository = true) {
   await fs.writeFile(path.join(checkout, ".gitignore"), ".tent/\n.worktrees/\n");
   const systemRoot = path.join(checkout, ".tent");
   const adapter = openTestFs(systemRoot);
+  const initialized = new Set<string>();
+  let nextId = 0;
   async function write(file: string, raw: string, target = checkout) {
     await fs.mkdir(path.dirname(path.join(target, file)), { recursive: true });
     await fs.writeFile(path.join(target, file), raw);
+  }
+  async function top(target = systemRoot) {
+    if (initialized.has(target)) return;
+    await write("Top/Top.md", "---\nid: node-top000\ntype: goal\n---\n", target);
+    initialized.add(target);
   }
   async function node(
     name: string,
@@ -64,13 +68,30 @@ async function fixture(t: TestContext, repository = true) {
     body = "SECRET_NODE_BODY",
     target = systemRoot,
   ) {
-    const file = `${name}/${name}.md`;
-    const raw = `---\nid: node-${name.replace(/[^a-z0-9]/gi, "").toLowerCase()}\ntype: prompt\n${metadata}\n---\n${body}\n`;
+    await top(target);
+    const file = `Top/${name}/${name}.md`;
+    const id = `node-${(++nextId).toString(36).padStart(6, "0")}`;
+    const raw = `---\nid: ${id}\ntype: prompt\n${metadata}\n---\n${body}\n`;
     await write(file, raw, target);
     return { file, raw, absolute: path.join(target, file) };
   }
-  async function seal() {
-    assert.deepEqual((await captureNativeNodeEdits(adapter)).invalidNodes, []);
+  async function seal(target = adapter, pending = false) {
+    assert.deepEqual((await captureNativeNodeEdits(target)).invalidNodes, []);
+    if (pending) return;
+    assert.ok(target.history instanceof SqliteDocumentHistory);
+    // Keep setup graph events outside the project changes this test will observe.
+    await target.history.capture(
+      [],
+      { operation: "document.capture" },
+      {
+        checkout,
+        host: "codex",
+        session: null,
+        title: null,
+        followsStop: false,
+        files: [],
+      },
+    );
   }
   async function commit() {
     await git(checkout, "add", "-A");
@@ -84,34 +105,62 @@ async function fixture(t: TestContext, repository = true) {
     assert.equal(typeof result.reason, "string");
     return result.reason as string;
   }
-  function pointers(names: string[], target = systemRoot) {
-    return (
-      introduction +
-      [...names]
-        .sort()
-        .map((name) => `- ${name} (prompt): ${path.join(target, name, `${name}.md`)}`)
-        .join("\n") +
-      instruction
+  async function stopTurn(cwd = checkout, stopHookActive = false, target = adapter) {
+    assert.ok(target.history instanceof SqliteDocumentHistory);
+    const revisions = new Map(
+      (await target.history.turns.list()).map(({ turn, revision }) => [turn.id, revision]),
     );
+    const said = await stop(cwd, stopHookActive);
+    const recorded = (await target.history.turns.list()).find(
+      ({ turn, revision }) => revisions.get(turn.id) !== revision,
+    )?.turn;
+    if (!recorded?.files.length) return { said, files: undefined };
+    const { byId } = await loadNodeCatalog(target);
+    const files = Object.fromEntries(
+      recorded.files.map(({ path, nodes }) => [
+        path,
+        nodes.map((id) => byId.get(id)?.name ?? id).sort(),
+      ]),
+    );
+    return { said, files };
   }
-  return { root, checkout, systemRoot, adapter, write, node, seal, commit, stop, pointers };
+  /** A quiet Stop: each changed file it recorded with its covering Node names, or undefined for none. */
+  async function turn(cwd = checkout, stopHookActive = false, target = adapter) {
+    const { said, files } = await stopTurn(cwd, stopHookActive, target);
+    assert.equal(said, undefined);
+    return files;
+  }
+  return {
+    root,
+    checkout,
+    systemRoot,
+    adapter,
+    write,
+    top,
+    node,
+    seal,
+    commit,
+    stop,
+    stopTurn,
+    turn,
+  };
 }
 
-test("Git Stop starts from current dirty content and stays quiet after repeats or committing those bytes", async (t) => {
+test("Git Stop starts from current dirty content and records nothing after repeats or committing those bytes", async (t) => {
   const f = await fixture(t);
   await f.write("src/a.ts", "base\n");
-  await f.node("Exact", "resource: ../../src/a.ts");
+  await f.node("Exact", "files: [src/a.ts]");
   await f.seal();
   await f.commit();
   await f.write("src/a.ts", "first dirty save\n");
-  assert.equal(await f.stop(), f.pointers(["Exact"]));
-  assert.equal(await f.stop(), undefined);
+  assert.deepEqual(await f.turn(), { "src/a.ts": ["Exact"] });
+  assert.equal(await f.turn(), undefined);
   await f.commit();
-  assert.equal(await f.stop(), undefined);
+  assert.equal(await f.turn(), undefined);
   await f.write("src/a.ts", "new committed save\n");
   await f.commit();
-  assert.equal(await f.stop(), f.pointers(["Exact"]));
-  assert.equal(await f.stop(), undefined);
+  assert.deepEqual(await f.turn(), { "src/a.ts": ["Exact"] });
+  assert.equal(await f.turn(), undefined);
 });
 
 for (const initial of ["Rules", "Other"] as const) {
@@ -120,9 +169,9 @@ for (const initial of ["Rules", "Other"] as const) {
     const original = "# Rules\nbase rules\n# Other\nbase other\n";
     await f.write("docs/spec.md", original);
     await f.write("docs/whole.md", "whole baseline\n");
-    await f.node("Directory", "resource: ../../docs/");
-    await f.node("Section", 'resource: "../../docs/spec.md#Rules"');
-    await f.node("Whole", "resource: ../../docs/whole.md");
+    await f.node("Directory", "files: [docs/]");
+    await f.node("Section", 'files: ["docs/spec.md#Rules"]');
+    await f.node("Whole", "files: [docs/whole.md]");
     await f.seal();
     await f.commit();
     const first =
@@ -131,16 +180,16 @@ for (const initial of ["Rules", "Other"] as const) {
         : original.replace("base other", "new other");
     await f.write("docs/spec.md", first);
     await f.write("docs/whole.md", "whole changed\n");
-    assert.equal(
-      await f.stop(),
-      f.pointers([initial === "Rules" ? "Section" : "Directory", "Whole"]),
-    );
+    assert.deepEqual(await f.turn(), {
+      "docs/spec.md": [initial === "Rules" ? "Section" : "Directory"],
+      "docs/whole.md": ["Whole"],
+    });
     const second = first.replace(/(?:base|new) rules/, "later rules");
     await f.write("docs/spec.md", second);
-    assert.equal(await f.stop(), f.pointers(["Section"]));
+    assert.deepEqual(await f.turn(), { "docs/spec.md": ["Section"] });
     await f.write("docs/spec.md", second.replace(/(?:base|new) other/, "later other"));
-    assert.equal(await f.stop(), f.pointers(["Directory"]));
-    assert.equal(await f.stop(), undefined);
+    assert.deepEqual(await f.turn(), { "docs/spec.md": ["Directory"] });
+    assert.equal(await f.turn(), undefined);
   });
 }
 
@@ -148,8 +197,8 @@ test("clean Stops do not open linked section bodies; the first later edit compar
   const f = await fixture(t);
   const original = "# Rules\nOriginal rules\n# Other\nOriginal other\n";
   await f.write("docs/spec.md", original);
-  await f.node("Directory", "resource: ../../docs/");
-  await f.node("Section", 'resource: "../../docs/spec.md#Rules"');
+  await f.node("Directory", "files: [docs/]");
+  await f.node("Section", 'files: ["docs/spec.md#Rules"]');
   await f.seal();
   await f.commit();
   const linked = path.join(f.root, "clean linked checkout");
@@ -158,19 +207,19 @@ test("clean Stops do not open linked section bodies; the first later edit compar
   const denied = Object.assign(new Error("Clean section body must not be opened"), {
     code: "EACCES",
   });
-  const open = fs.open;
+  const readFile = fs.readFile;
   let reads = 0;
-  const mocked = t.mock.method(fs, "open", (...args: Parameters<typeof open>) => {
+  const mocked = t.mock.method(fs, "readFile", (...args: Parameters<typeof readFile>) => {
     if (sources.some((file) => path.relative(file, String(args[0])) === "")) {
       reads++;
       throw denied;
     }
-    return open(...args);
+    return readFile(...args);
   });
   syncBuiltinESMExports();
   try {
-    assert.equal(await f.stop(), undefined);
-    assert.equal(await f.stop(linked), undefined);
+    assert.equal(await f.turn(), undefined);
+    assert.equal(await f.turn(linked), undefined);
     assert.equal(reads, 0, "clean source bodies are outside the Stop observation");
   } finally {
     mocked.mock.restore();
@@ -179,38 +228,38 @@ test("clean Stops do not open linked section bodies; the first later edit compar
   const edited = original.replace("Original rules", "New committed rules");
   await f.write("docs/spec.md", edited);
   await f.commit();
-  assert.equal(await f.stop(), f.pointers(["Section"]));
+  assert.deepEqual(await f.turn(), { "docs/spec.md": ["Section"] });
   await f.write("docs/spec.md", edited, linked);
-  assert.equal(await f.stop(linked), f.pointers(["Section"]));
-  assert.equal(await f.stop(), undefined);
+  assert.deepEqual(await f.turn(linked), { "docs/spec.md": ["Section"] });
+  assert.equal(await f.turn(), undefined);
 });
 
 test("a newly linked section stays unknown when its preceding Stop observed dirty file bytes", async (t) => {
   const f = await fixture(t);
   await f.write("docs/spec.md", "# Rules\nOriginal rules\n# Other\nOriginal other\n");
-  await f.node("Directory", "resource: ../../docs/");
+  await f.node("Directory", "files: [docs/]");
   await f.seal();
   await f.commit();
   await f.write(
     "docs/spec.md",
     "# Rules\nPreviously observed dirty rules\n# Other\nOriginal other\n",
   );
-  assert.equal(await f.stop(), f.pointers(["Directory"]));
-  await f.node("Section", 'resource: "../../docs/spec.md#Rules"');
+  assert.deepEqual(await f.turn(), { "docs/spec.md": ["Directory"] });
+  await f.node("Section", 'files: ["docs/spec.md#Rules"]');
   await f.seal();
   await f.write(
     "docs/spec.md",
     "# Rules\nPreviously observed dirty rules\n# Other\nChanged other\n",
   );
-  assert.equal(await f.stop(), f.pointers(["Directory"]));
+  assert.deepEqual(await f.turn(), { "docs/spec.md": ["Directory"] });
   await f.write("docs/spec.md", "# Rules\nLater rules with a recorded fingerprint\n");
-  assert.equal(await f.stop(), f.pointers(["Section"]));
+  assert.deepEqual(await f.turn(), { "docs/spec.md": ["Section"] });
 });
 
 test("Stop without a Git checkout stays silent, retains no native Node edits and creates no snapshot", async (t) => {
   const f = await fixture(t, false);
   await f.write("docs/spec.md", "# Rules\nOriginal section\n");
-  const node = await f.node("Section", 'resource: "../../docs/spec.md#Rules"');
+  const node = await f.node("Section", 'files: ["docs/spec.md#Rules"]');
   const head = await f.adapter.history.currentCommit();
   const temp = path.join(f.systemRoot, "temp");
   const before = await fs.readdir(temp, { recursive: true });
@@ -254,7 +303,7 @@ test("Stop without a Git checkout stays silent, retains no native Node edits and
   }
 });
 
-test("Stop maps a nested Git Workspace and its linked checkout to the same absolute Node pointers", async (t) => {
+test("Stop maps a nested Git Workspace and its linked checkout to the same Nodes", async (t) => {
   const f = await fixture(t);
   const prefix = "packages/app";
   const workspace = path.join(f.checkout, prefix);
@@ -265,32 +314,36 @@ test("Stop maps a nested Git Workspace and its linked checkout to the same absol
   const original = "# Rules\nbase\n# Other\nbase\n";
   await f.write(`${prefix}/docs/spec.md`, original);
   await f.write("docs/spec.md", original);
-  await f.node("Directory", "resource: ../../docs/", "NESTED_BODY", system);
-  await f.node("Section", 'resource: "../../docs/spec.md#Rules"', "NESTED_BODY", system);
-  assert.deepEqual((await captureNativeNodeEdits(adapter)).invalidNodes, []);
+  await f.node("Directory", "files: [docs/]", "NESTED_BODY", system);
+  await f.node("Section", 'files: ["docs/spec.md#Rules"]', "NESTED_BODY", system);
+  await f.seal(adapter);
   await f.commit();
   await f.write("docs/spec.md", original.replace("base", "outside Workspace"));
   assert.equal(
-    await f.stop(workspace),
+    await f.turn(workspace, false, adapter),
     undefined,
-    "repository paths outside the Workspace cannot select its Nodes",
+    "repository paths outside the Workspace are not this Workspace's changes",
   );
   const changed = original.replace("# Rules\nbase", "# Rules\nshared change");
   await f.write(`${prefix}/docs/spec.md`, changed);
-  assert.equal(await f.stop(workspace), f.pointers(["Section"], system));
+  assert.deepEqual(await f.turn(workspace, false, adapter), { "docs/spec.md": ["Section"] });
   const linked = path.join(f.root, "linked nested checkout");
   await git(f.checkout, "worktree", "add", "--quiet", "-b", "nested-linked", linked);
   const linkedWorkspace = path.join(linked, prefix);
-  assert.equal(await f.stop(linkedWorkspace), undefined);
+  assert.equal(await f.turn(linkedWorkspace, false, adapter), undefined);
   await f.write(`${prefix}/docs/spec.md`, changed, linked);
-  assert.equal(await f.stop(linkedWorkspace), f.pointers(["Section"], system));
+  assert.deepEqual(await f.turn(linkedWorkspace, false, adapter), {
+    "docs/spec.md": ["Section"],
+  });
   await f.write(
     `${prefix}/docs/spec.md`,
     changed.replace("# Other\nbase", "# Other\nlinked other"),
     linked,
   );
-  assert.equal(await f.stop(linkedWorkspace), f.pointers(["Directory"], system));
-  assert.equal(await f.stop(workspace), undefined);
+  assert.deepEqual(await f.turn(linkedWorkspace, false, adapter), {
+    "docs/spec.md": ["Directory"],
+  });
+  assert.equal(await f.turn(workspace, false, adapter), undefined);
   const foreign = path.join(linkedWorkspace, "foreign repository");
   await fs.mkdir(foreign);
   await git(foreign, "init", "--quiet", "-b", "foreign");
@@ -305,7 +358,7 @@ test("Stop maps a nested Git Workspace and its linked checkout to the same absol
 test("Stop propagates real Git failures instead of silently treating a checkout as absent", async (t) => {
   const f = await fixture(t);
   await f.write("src/a.ts", "base");
-  await f.node("Exact", "resource: ../../src/a.ts");
+  await f.node("Exact", "files: [src/a.ts]");
   await f.seal();
   await f.commit();
   await f.write("src/a.ts", "changed");
@@ -324,34 +377,42 @@ test("Stop propagates real Git failures instead of silently treating a checkout 
   });
 });
 
-test("linked worktrees share absolute main Node pointers while snapshots and section records stay isolated", async (t) => {
+test("linked worktrees share the main Nodes while snapshots and section records stay isolated", async (t) => {
   const f = await fixture(t);
   const original = "# Rules\nbase\n# Other\nbase\n";
   await f.write("docs/spec.md", original);
-  await f.node("Directory", "resource: ../../docs/");
-  await f.node("Section", 'resource: "../../docs/spec.md#Rules"');
-  await f.seal();
+  await f.adapter.writeFile("Top/Top.md", "---\nid: node-top000\ntype: goal\n---\n");
+  await f.adapter.writeFile(
+    "Top/Directory/Directory.md",
+    "---\nid: node-dir000\ntype: prompt\nfiles: [docs/]\n---\n",
+  );
+  await f.adapter.writeFile(
+    "Top/Section/Section.md",
+    '---\nid: node-sec000\ntype: prompt\nfiles: ["docs/spec.md#Rules"]\n---\n',
+  );
+  const covered = (name: string) => ({ "docs/spec.md": [name] });
+  await f.seal(f.adapter, true);
   await f.commit();
   const linked = path.join(f.root, "linked checkout");
   await git(f.checkout, "worktree", "add", "--quiet", "-b", "linked", linked);
-  assert.equal(await f.stop(), undefined);
-  assert.equal(await f.stop(linked), undefined);
+  assert.equal(await f.turn(), undefined);
+  assert.equal(await f.turn(linked), undefined);
   const common = original.replace("# Rules\nbase", "# Rules\ncommon change");
   await f.write("docs/spec.md", common);
-  assert.equal(await f.stop(), f.pointers(["Section"]));
+  assert.deepEqual(await f.turn(), covered("Section"));
   await f.write("docs/spec.md", common, linked);
-  assert.equal(
-    await f.stop(linked),
-    f.pointers(["Section"]),
-    "identical bytes still notify in the other checkout",
+  assert.deepEqual(
+    await f.turn(linked),
+    covered("Section"),
+    "identical bytes are still a change in the other checkout",
   );
   const linkedOnly = common.replace("common change", "linked-only rules");
   await f.write("docs/spec.md", linkedOnly, linked);
-  assert.equal(await f.stop(linked), f.pointers(["Section"]));
+  assert.deepEqual(await f.turn(linked), covered("Section"));
   await f.write("docs/spec.md", common.replace("# Other\nbase", "# Other\nmain-only other"));
-  assert.equal(
-    await f.stop(),
-    f.pointers(["Directory"]),
+  assert.deepEqual(
+    await f.turn(),
+    covered("Directory"),
     "linked Rules cannot replace the main section baseline",
   );
   await f.write(
@@ -359,59 +420,127 @@ test("linked worktrees share absolute main Node pointers while snapshots and sec
     linkedOnly.replace("# Other\nbase", "# Other\nlinked-only other"),
     linked,
   );
-  assert.equal(await f.stop(linked), f.pointers(["Directory"]));
-  assert.equal(await f.stop(), undefined);
-  assert.equal(await f.stop(linked), undefined);
+  assert.deepEqual(await f.turn(linked), covered("Directory"));
+  assert.equal(await f.turn(), undefined);
+  assert.equal(await f.turn(linked), undefined);
 });
 
-test("Stop captures valid native edits and emits the exact ordered pointer and problem sections without bodies", async (t) => {
+test("check and Stop look for missing materials in the repository's other worktrees", async (t) => {
+  const f = await fixture(t);
+  await f.top();
+  await f.seal();
+  await f.write("main-only.txt", "main\n");
+  await f.commit();
+
+  const linked = path.join(f.root, "linked checkout");
+  await git(f.checkout, "worktree", "add", "--quiet", "--detach", linked);
+  await git(linked, "rm", "main-only.txt");
+  await f.write("linked-only.txt", "linked\n", linked);
+  await git(linked, "add", "linked-only.txt");
+  await git(linked, "commit", "--quiet", "-m", "linked files");
+  assert.equal(await f.turn(linked), undefined);
+
+  await f.write("docs/worktree.md", "# Scope\nNew worktree content\n", linked);
+  const options = { cwd: linked, workspace: f.checkout, json: true };
+  const created = await runNodeCommand(
+    "create",
+    [
+      "Worktree output",
+      "--type",
+      "output",
+      "--parent",
+      "node-top000",
+      "--file",
+      "docs/worktree.md",
+      "--file",
+      "docs/",
+      "--file",
+      "docs/work*",
+      "--file",
+      "docs/worktree.md#Scope",
+    ],
+    options,
+  );
+  assert.equal(created.exitCode, 0, created.stderr);
+  assert.deepEqual(await f.turn(linked), { "docs/worktree.md": ["Worktree output"] });
+  assert.deepEqual(JSON.parse(created.stdout).problems, []);
+
+  const linkedCheck = await runWorkspaceCommand("check", [], options);
+  assert.equal(linkedCheck.exitCode, 0, linkedCheck.stdout + linkedCheck.stderr);
+  const mainOptions = { ...options, cwd: f.checkout };
+  const mainCheck = await runWorkspaceCommand("check", [], mainOptions);
+  assert.equal(mainCheck.exitCode, 0, mainCheck.stderr + mainCheck.stdout);
+
+  await f.write("reports/main-only.md", "# Untracked report\n");
+  await f.node("Main material", "files: [reports/main-only.md]");
+  assert.equal(await f.turn(linked), undefined);
+  const reverseCheck = await runWorkspaceCommand("check", [], options);
+  assert.equal(reverseCheck.exitCode, 0, reverseCheck.stderr + reverseCheck.stdout);
+
+  await f.write("docs/worktree.md", "# Different heading\n");
+  const wrongSection = await runWorkspaceCommand("check", [], mainOptions);
+  assert.equal(wrongSection.exitCode, 1);
+  assert.deepEqual(
+    JSON.parse(wrongSection.stdout).issues.map(
+      ({ kind, file }: { kind: string; file: string }) => ({
+        kind,
+        file,
+      }),
+    ),
+    [{ kind: "missing-material-section", file: "docs/worktree.md#Scope" }],
+  );
+
+  await f.node("Missing", "files: [missing-in-all-checkouts.md]");
+  const problems = await f.stop(linked);
+  assert.match(problems ?? "", /files names missing-in-all-checkouts\.md, which is not there/);
+  assert.doesNotMatch(problems ?? "", /main-only\.md/);
+  const linkedScan = await runWorkspaceCommand("scan", [], options);
+  assert.equal(linkedScan.exitCode, 1);
+  assert.match(linkedScan.stdout, /linked-only\.txt/);
+  assert.doesNotMatch(linkedScan.stdout, /main-only\.txt/);
+  const mainScan = await runWorkspaceCommand("scan", [], mainOptions);
+  assert.equal(mainScan.exitCode, 1);
+  assert.match(mainScan.stdout, /main-only\.txt/);
+  assert.doesNotMatch(mainScan.stdout, /linked-only\.txt/);
+});
+
+test("Stop captures valid native edits, records their coverage and lists problems without bodies", async (t) => {
   const f = await fixture(t);
   await f.write("src/a.ts", "base a");
   await f.write("src/z.ts", "base z");
   const secret = "SECRET_BODY_NOT_OUTPUT_" + "汉".repeat(2000);
   const alpha = await f.node(
     "Alpha",
-    "resource: ../../src/a.ts\nprovenance: [opaque, {by: native}]",
+    "files: [src/a.ts]\nprovenance: [opaque, {by: native}]",
     secret,
   );
-  const zulu = await f.node("Zulu", "resource: ../../src/z.ts", secret);
-  const badZ = await f.node("BadZ", "description: Valid description", secret);
-  const badA = await f.node("BadA", "description: Valid description", secret);
-  const missing = await f.node("Missing", "description: Valid Node with a future material", secret);
+  const zulu = await f.node("Zulu", "files: [src/z.ts]", secret);
+  const badZ = await f.node("BadZ", "", secret);
+  const badA = await f.node("BadA", "", secret);
+  const missing = await f.node("Missing", "", secret);
   await f.seal();
   await f.commit();
   const before = (await f.adapter.history.currentCommit())!;
   const native = alpha.raw + "\nNative edit stays exact.\n";
   await f.write(alpha.file, native, f.systemRoot);
-  await f.write(
-    badZ.file,
-    badZ.raw.replace("description: Valid description", "description: []"),
-    f.systemRoot,
-  );
-  await f.write(
-    badA.file,
-    badA.raw.replace("description: Valid description", "description: 12"),
-    f.systemRoot,
-  );
-  const missingRaw = missing.raw.replace(
-    "type: prompt",
-    "type: prompt\nresource: ../../missing.txt",
-  );
+  await f.write(badZ.file, badZ.raw.replace("type: prompt", "type: invalid"), f.systemRoot);
+  await f.write(badA.file, badA.raw.replace("type: prompt", "type: invalid"), f.systemRoot);
+  const missingRaw = missing.raw.replace("type: prompt", "type: prompt\nfiles: [missing.txt]");
   await f.write(missing.file, missingRaw, f.systemRoot);
   await f.write("src/a.ts", "changed a");
   await f.write("src/z.ts", "changed z");
-  const output = await f.stop();
+  const { said: output, files } = await f.stopTurn();
+  assert.deepEqual(files, { "src/a.ts": ["Alpha"], "src/z.ts": ["Zulu"] });
   assert.equal(
     output,
-    f.pointers(["Alpha", "Zulu"]) +
-      "\n\nThese Tent Node files have problems:\n" +
+    "These Tent files have problems:\n" +
       ["BadA", "BadZ"]
         .map(
           (name) =>
-            `- ${path.join(f.systemRoot, name, `${name}.md`)}: Node description must be a string`,
+            `- ${path.join(f.systemRoot, "Top", name, `${name}.md`)}: --type is goal, prompt or output.`,
         )
         .join("\n") +
-      `\n- ${missing.absolute}: Local material does not exist as a file`,
+      `\n- ${missing.absolute}: files names missing.txt, which is not there`,
   );
   assert.ok(!output?.includes("SECRET_BODY_NOT_OUTPUT_"));
   assert.ok(!output?.includes("Native edit stays exact"));
@@ -428,13 +557,13 @@ test("Stop captures valid native edits and emits the exact ordered pointer and p
 test("invalid Node reminders track changed bytes, recursive Stops, repair and checkout independently", async (t) => {
   const f = await fixture(t);
   await f.write("src/a.ts", "base");
-  const node = await f.node("Bad", "description: Valid description");
+  const node = await f.node("Bad", "");
   await f.seal();
   await f.commit();
   const linked = path.join(f.root, "invalid linked checkout");
   await git(f.checkout, "worktree", "add", "--quiet", "-b", "invalid-linked", linked);
-  const invalid = node.raw.replace("description: Valid description", "description: []");
-  const problem = `These Tent Node files have problems:\n- ${node.absolute}: Node description must be a string`;
+  const invalid = node.raw.replace("type: prompt", "type: invalid");
+  const problem = `These Tent files have problems:\n- ${node.absolute}: --type is goal, prompt or output.`;
   await f.write(node.file, invalid, f.systemRoot);
   assert.equal(await f.stop(), problem);
   assert.equal(await f.stop(), undefined);
@@ -451,8 +580,12 @@ test("invalid Node reminders track changed bytes, recursive Stops, repair and ch
   assert.equal(await f.stop(), problem, "body changes must renew the same format diagnostic");
   const recursiveInvalid = nextInvalid + "\nAnother native body edit.\n";
   await f.write(node.file, recursiveInvalid, f.systemRoot);
-  assert.equal(await f.stop(f.checkout, true), undefined);
-  assert.equal(await f.stop(), undefined, "a recursive Stop still records observed problem bytes");
+  assert.equal(
+    await f.stop(f.checkout, true),
+    problem,
+    "a recursive Stop reports new problem bytes",
+  );
+  assert.equal(await f.stop(), undefined);
   await f.write(node.file, node.raw + "\nRepaired native Node.\n", f.systemRoot);
   assert.equal(await f.stop(), undefined);
   const retained = (await f.adapter.history.currentCommit())!;
@@ -468,8 +601,11 @@ test("invalid Node reminders track changed bytes, recursive Stops, repair and ch
 test("a failed snapshot save does not consume the first invalid native Node reminder", async (t) => {
   const f = await fixture(t);
   await f.write("src/a.ts", "base");
+  await f.top();
+  await f.seal();
   await f.commit();
-  const node = await f.node("NewBad", "description: []");
+  const node = await f.node("NewBad", "");
+  await f.write(node.file, node.raw.replace("type: prompt", "type: invalid"), f.systemRoot);
   const before = await f.adapter.history.currentCommit();
   const error = Object.assign(new Error("Controlled Stop snapshot publication failure"), {
     code: "EIO",
@@ -503,49 +639,44 @@ test("a failed snapshot save does not consume the first invalid native Node remi
   }
   assert.equal(
     await f.stop(),
-    `These Tent Node files have problems:\n- ${node.absolute}: Node description must be a string`,
+    `These Tent files have problems:\n- ${node.absolute}: --type is goal, prompt or output.`,
   );
   assert.equal(await f.stop(), undefined);
-  assert.deepEqual(await f.adapter.history.retainedPaths(), []);
+  assert.deepEqual(await f.adapter.history.retainedPaths(), ["Top/Top.md"]);
 });
 
-test("Stop returns every equally specific Node beyond old body, count and 8 KiB budgets", async (t) => {
+test("Stop records every equally specific Node covering a file", async (t) => {
   const f = await fixture(t);
   await f.write("src/a.ts", "base");
   const names = Array.from({ length: 80 }, (_, index) => `Node${String(index).padStart(3, "0")}`);
-  for (const name of names)
-    await f.node(name, "resource: ../../src/a.ts", "SECRET_LARGE_BODY" + "汉".repeat(1700));
+  for (const name of names) await f.node(name, "files: [src/a.ts]");
   await f.seal();
   await f.commit();
   await f.write("src/a.ts", "changed");
-  const output = await f.stop();
-  assert.equal(output, f.pointers(names));
-  assert.ok(Buffer.byteLength(serialize(output!)) > 8192);
-  assert.equal(output!.split("\n").filter((line) => line.startsWith("- ")).length, names.length);
-  assert.ok(!output!.includes("SECRET_LARGE_BODY"));
+  assert.deepEqual(await f.turn(), { "src/a.ts": names });
 });
 
 test("active Stop remains silent while capturing native edits and settling the current source snapshot", async (t) => {
   const f = await fixture(t);
   await f.write("src/a.ts", "base");
-  const node = await f.node("Exact", "resource: ../../src/a.ts");
+  const node = await f.node("Exact", "files: [src/a.ts]");
   await f.seal();
   await f.commit();
   await f.write("src/a.ts", "first save");
-  assert.equal(await f.stop(), f.pointers(["Exact"]));
+  assert.deepEqual(await f.turn(), { "src/a.ts": ["Exact"] });
   const raw = node.raw + "\nNative edit during active Stop.\n";
   await f.write(node.file, raw, f.systemRoot);
   await f.write("src/a.ts", "active save");
-  assert.equal(await f.stop(f.checkout, true), undefined);
+  assert.deepEqual(await f.turn(f.checkout, true), { "src/a.ts": ["Exact"] });
   const head = (await f.adapter.history.currentCommit())!;
   assert.equal(await f.adapter.history.read({ commit: head, path: node.file }), raw);
-  assert.equal(await f.stop(), undefined);
+  assert.equal(await f.turn(), undefined);
 });
 
 test("Stop Node read failures propagate and leave the source change available to retry", async (t) => {
   const f = await fixture(t);
   await f.write("src/a.ts", "base");
-  const node = await f.node("Exact", "resource: ../../src/a.ts");
+  const node = await f.node("Exact", "files: [src/a.ts]");
   await f.seal();
   await f.commit();
   const before = await f.adapter.history.currentCommit();
@@ -575,191 +706,135 @@ test("Stop Node read failures propagate and leave the source change available to
     mocked.mock.restore();
   }
   assert.equal(serialized, 0, "a failed Stop cannot serialize a success reminder");
-  assert.equal(await f.stop(), f.pointers(["Exact"]));
+  assert.deepEqual(await f.turn(), { "src/a.ts": ["Exact"] });
   const head = (await f.adapter.history.currentCommit())!;
   assert.equal(await f.adapter.history.read({ commit: head, path: node.file }), raw);
 });
 
-/** Fails one Stop by breaking the order file every graph read needs, then removes it. */
-async function failOneStop(systemRoot: string, checkout: string) {
-  const order = path.join(systemRoot, "order.json");
-  await fs.writeFile(order, "{broken");
-  await assert.rejects(
-    runTurnHook("codex", { eventName: "Stop", cwd: checkout }, serialize),
-    /order\.json is not valid JSON/,
+/** Fails one Stop while reading the graph root. */
+async function failOneStop(t: TestContext, checkout: string) {
+  const read = NodeFs.prototype.listDir;
+  const mocked = t.mock.method(
+    NodeFs.prototype,
+    "listDir",
+    function (this: NodeFs, directory: string) {
+      if (directory === "") throw new Error("Controlled graph read failure");
+      return read.call(this, directory);
+    },
   );
-  await fs.rm(order);
+  try {
+    await assert.rejects(
+      runTurnHook("codex", { eventName: "Stop", cwd: checkout }, serialize),
+      /Controlled graph read failure/,
+    );
+  } finally {
+    mocked.mock.restore();
+  }
 }
 
 test("a failed first Git Stop preserves the HEAD section difference for its successful retry", async (t) => {
   const f = await fixture(t);
   await f.write("docs/spec.md", "# Rules\nbase rules\n# Other\nbase other\n");
-  await f.node("Directory", "resource: ../../docs/");
-  await f.node("Section", 'resource: "../../docs/spec.md#Rules"');
+  await f.node("Directory", "files: [docs/]");
+  await f.node("Section", 'files: ["docs/spec.md#Rules"]');
   await f.seal();
   await f.commit();
   await f.write("docs/spec.md", "# Rules\nchanged rules\n# Other\nbase other\n");
-  await failOneStop(f.systemRoot, f.checkout);
-  assert.equal(await f.stop(), f.pointers(["Section"]));
-  assert.equal(await f.stop(), undefined);
+  await failOneStop(t, f.checkout);
+  assert.deepEqual(await f.turn(), { "docs/spec.md": ["Section"] });
+  assert.equal(await f.turn(), undefined);
 });
 
-test("missing section files do not block first Stop coverage; later creation is listed and deletion is reported once", async (t) => {
+test("missing section files do not block first Stop coverage; later creation and deletion are each recorded once", async (t) => {
   const f = await fixture(t);
   await f.write("src/a.ts", "base");
-  await f.node("Exact", "resource: ../../src/a.ts");
-  await f.node("Directory", "resource: ../../docs/");
-  await f.node("Missing", 'resource: "../../docs/missing.md#Rules"');
+  await f.node("Exact", "files: [src/a.ts]");
+  await f.node("Directory", "files: [docs/]");
+  await f.node("Missing", 'files: ["docs/missing.md#Rules"]');
   await f.seal();
   await f.commit();
   await f.write("src/a.ts", "changed");
-  assert.equal(await f.stop(), f.pointers(["Exact"]));
-  assert.equal(await f.stop(), undefined);
+  assert.deepEqual(await f.turn(), { "src/a.ts": ["Exact"] });
+  assert.equal(await f.turn(), undefined);
   await f.write("docs/missing.md", "# Rules\nCreated section\n# Other\nUnchanged\n");
-  assert.equal(await f.stop(), f.pointers(["Directory"]));
-  assert.equal(await f.stop(), undefined);
+  assert.deepEqual(await f.turn(), { "docs/missing.md": ["Directory"] });
+  assert.equal(await f.turn(), undefined);
   await f.write("docs/missing.md", "# Rules\nChanged section\n# Other\nUnchanged\n");
-  assert.equal(await f.stop(), f.pointers(["Missing"]));
-  assert.equal(await f.stop(), undefined);
+  assert.deepEqual(await f.turn(), { "docs/missing.md": ["Missing"] });
+  assert.equal(await f.turn(), undefined);
   await fs.unlink(path.join(f.checkout, "docs/missing.md"));
-  assert.equal(
-    await f.stop(),
-    f.pointers(["Missing"]) +
-      "\n\nThese Tent Node files have problems:\n" +
-      `- ${path.join(f.systemRoot, "Missing", "Missing.md")}: Local material does not exist as a file`,
-  );
-  assert.equal(await f.stop(), undefined);
+  assert.deepEqual(await f.turn(), { "docs/missing.md": ["Missing"] });
+  assert.equal(await f.turn(), undefined);
 });
 
-test("a listed Node's reference problem is named once, across quiet Stops, until it is fixed and breaks again", async (t) => {
+test("a Node reference problem is reported only for a new graph edit", async (t) => {
   const f = await fixture(t);
   await f.write("src/a.ts", "base");
   await f.write("docs/material.md", "# Needed\nText\n");
-  await f.node("Watch", "resource: ../../src/a.ts\nsources:\n  - resource: ../../docs/material.md");
+  const node = await f.node("Watch", "files: [src/a.ts, docs/material.md]");
   await f.seal();
   await f.commit();
   const problem =
-    "\n\nThese Tent Node files have problems:\n" +
-    `- ${path.join(f.systemRoot, "Watch", "Watch.md")}: Local material does not exist as a file`;
+    "These Tent files have problems:\n" +
+    `- ${node.absolute}: files names docs/material.md, which is not there`;
+  const watched = (...files: string[]) =>
+    Object.fromEntries(files.map((file) => [file, ["Watch"]]));
   await fs.unlink(path.join(f.checkout, "docs/material.md"));
   await f.write("src/a.ts", "changed");
-  assert.equal(await f.stop(), f.pointers(["Watch"]) + problem);
+  assert.deepEqual(await f.turn(), watched("src/a.ts", "docs/material.md"));
+  await f.write(node.file, node.raw + "\nAn edit with a missing reference.\n", f.systemRoot);
+  assert.equal(await f.stop(), problem);
   assert.equal(await f.stop(), undefined);
   await f.write("src/a.ts", "changed again");
-  assert.equal(await f.stop(), f.pointers(["Watch"]));
+  assert.deepEqual(await f.turn(), watched("src/a.ts"));
   await f.write("docs/material.md", "# Needed\nBack\n");
+  await f.write(node.file, node.raw + "\nAn edit with an intact reference.\n", f.systemRoot);
   await f.write("src/a.ts", "third");
-  assert.equal(await f.stop(), f.pointers(["Watch"]));
+  assert.deepEqual(await f.turn(), watched("src/a.ts", "docs/material.md"));
   await fs.unlink(path.join(f.checkout, "docs/material.md"));
+  await f.write(node.file, node.raw + "\nA new edit with a missing reference.\n", f.systemRoot);
   await f.write("src/a.ts", "fourth");
-  assert.equal(await f.stop(), f.pointers(["Watch"]) + problem);
+  assert.deepEqual(await f.stopTurn(), {
+    said: problem,
+    files: watched("src/a.ts", "docs/material.md"),
+  });
 });
 
-test("changed files no Node covers get one reminder; a covered file whose other section changed stays quiet", async (t) => {
+test("a change outside a linked section is uncovered; changing the linked section is covered by its Node", async (t) => {
   const f = await fixture(t);
   await f.write("src/a.ts", "base");
   await f.write("docs/guide.md", "# Rules\nrules\n# Other\nother\n");
-  await f.node("Rules", 'resource: "../../docs/guide.md#Rules"');
+  await f.node("Rules", 'files: ["docs/guide.md#Rules"]');
   await f.seal();
   await f.commit();
   await f.write("src/a.ts", "changed");
-  assert.equal(await f.stop(), uncovered);
-  assert.equal(await f.stop(), undefined);
+  assert.deepEqual(await f.turn(), { "src/a.ts": [] });
+  assert.equal(await f.turn(), undefined);
   await f.write("docs/guide.md", "# Rules\nrules\n# Other\nchanged\n");
-  assert.equal(await f.stop(), undefined);
+  assert.deepEqual(await f.turn(), { "docs/guide.md": [] });
+  assert.equal(await f.turn(), undefined);
   await f.write("docs/guide.md", "# Rules\nchanged\n# Other\nchanged\n");
-  assert.equal(await f.stop(), f.pointers(["Rules"]));
-});
-
-test("goals whose type, description, status or body changed are named once; tags and other types stay quiet", async (t) => {
-  const f = await fixture(t);
-  const goal = (description: string, body: string, tags = "[]") =>
-    `---\nid: node-aim\ntype: goal\ndescription: ${description}\ntags: ${tags}\n---\n${body}\n`;
-  await f.write("Aim/Aim.md", goal("Sign in.", "Users sign in."), f.systemRoot);
-  await f.node("Rule", "description: A rule");
-  await f.seal();
-  await f.commit();
-  assert.equal(await f.stop(), undefined);
-  const named =
-    "These goals changed this turn:\n" +
-    `- Aim: ${path.join(f.systemRoot, "Aim", "Aim.md")}` +
-    "\n\nA goal changes only when the user's will does. If the user has not been told, tell them what changed and why. If the edit only made the goal fit the work, undo it and tell the user the work differs from the goal. Leave an edit you did not make; another session answers for it.";
-  await f.write("Aim/Aim.md", goal("Sign in.", "Users sign in with a code."), f.systemRoot);
-  assert.equal(await f.stop(), named);
-  assert.equal(await f.stop(), undefined);
-  await f.write(
-    "Aim/Aim.md",
-    goal("Sign in.", "Users sign in with a code.", "[login]"),
-    f.systemRoot,
-  );
-  await f.write(
-    "Rule/Rule.md",
-    "---\nid: node-rule\ntype: prompt\ndescription: Another rule\n---\nChanged.\n",
-    f.systemRoot,
-  );
-  assert.equal(await f.stop(), undefined);
-  await f.write(
-    "Aim/Aim.md",
-    goal("Sign in fast.", "Users sign in with a code.", "[login]"),
-    f.systemRoot,
-  );
-  assert.equal(await f.stop(), named);
-  await f.write(
-    "Aim/Aim.md",
-    goal("Sign in fast.", "Users sign in with a code.", "[login]").replace(
-      "tags: [login]",
-      "tags: [login]\nstatus: deprecated",
-    ),
-    f.systemRoot,
-  );
-  assert.equal(await f.stop(), named);
-  const snapshots = path.join(f.systemRoot, "temp", "stop-snapshots");
-  for (const file of await fs.readdir(snapshots)) {
-    const saved = JSON.parse(await fs.readFile(path.join(snapshots, file), "utf8"));
-    await fs.writeFile(
-      path.join(snapshots, file),
-      JSON.stringify({ ...saved, history: "f".repeat(64) }),
-    );
-  }
-  await f.write(
-    "Aim/Aim.md",
-    goal("Sign in.", "A history the Tent no longer holds."),
-    f.systemRoot,
-  );
-  assert.equal(await f.stop(), undefined);
-});
-
-test("a goal whose body differs only in trailing whitespace is not named", async (t) => {
-  const f = await fixture(t);
-  const raw = "---\nid: node-aim\ntype: goal\n---\nUsers sign in.";
-  await f.write("Aim/Aim.md", raw, f.systemRoot);
-  await f.seal();
-  await f.commit();
-  assert.equal(await f.stop(), undefined);
-  await f.write("Aim/Aim.md", `${raw}\n`, f.systemRoot);
-  assert.equal(await f.stop(), undefined);
-  await f.write("Aim/Aim.md", `${raw} With a code.\n`, f.systemRoot);
-  assert.match((await f.stop())!, /^These goals changed this turn:\n- Aim: /);
+  assert.deepEqual(await f.turn(), { "docs/guide.md": ["Rules"] });
 });
 
 test("missing section files do not consume the HEAD baseline when the first Stop must retry", async (t) => {
   const f = await fixture(t);
   await f.write("docs/current.md", "# Rules\nOriginal section\n");
-  await f.node("Directory", "resource: ../../docs/");
-  await f.node("Current", 'resource: "../../docs/current.md#Rules"');
-  await f.node("Missing", 'resource: "../../docs/missing.md#Rules"');
+  await f.node("Directory", "files: [docs/]");
+  await f.node("Current", 'files: ["docs/current.md#Rules"]');
+  await f.node("Missing", 'files: ["docs/missing.md#Rules"]');
   await f.seal();
   await f.commit();
   await f.write("docs/current.md", "# Rules\nChanged section\n");
-  await failOneStop(f.systemRoot, f.checkout);
-  assert.equal(await f.stop(), f.pointers(["Current"]));
-  assert.equal(await f.stop(), undefined);
+  await failOneStop(t, f.checkout);
+  assert.deepEqual(await f.turn(), { "docs/current.md": ["Current"] });
+  assert.equal(await f.turn(), undefined);
 });
 
 test("section source ENOTDIR observes absence and still detects a later readable section", async (t) => {
   const f = await fixture(t);
   await f.write("docs/spec.md", "# Rules\nOriginal section\n");
-  await f.node("Section", 'resource: "../../docs/spec.md#Rules"');
+  await f.node("Section", 'files: ["docs/spec.md#Rules"]');
   await f.seal();
   await f.commit();
   await f.write("docs/spec.md", "# Rules\nChanged section before disappearing\n");
@@ -778,21 +853,21 @@ test("section source ENOTDIR observes absence and still detects a later readable
   });
   syncBuiltinESMExports();
   try {
-    assert.equal(await f.stop(), f.pointers(["Section"]));
+    assert.deepEqual(await f.turn(), { "docs/spec.md": ["Section"] });
     assert.ok(blocked > 0);
   } finally {
     mocked.mock.restore();
     syncBuiltinESMExports();
   }
   await f.write("docs/spec.md", "# Rules\nNew readable section\n");
-  assert.equal(await f.stop(), f.pointers(["Section"]));
-  assert.equal(await f.stop(), undefined);
+  assert.deepEqual(await f.turn(), { "docs/spec.md": ["Section"] });
+  assert.equal(await f.turn(), undefined);
 });
 
 test("a section source behind a link is read through it", async (t) => {
   const f = await fixture(t);
   await f.write("docs/spec.md", "# Rules\nOriginal section\n");
-  await f.node("Section", 'resource: "../../docs/spec.md#Rules"');
+  await f.node("Section", 'files: ["docs/spec.md#Rules"]');
   await f.seal();
   await f.commit();
   const external = path.join(f.root, "external");
@@ -804,14 +879,18 @@ test("a section source behind a link is read through it", async (t) => {
     path.join(f.checkout, "docs"),
     process.platform === "win32" ? "junction" : "dir",
   );
-  assert.equal(await f.stop(), f.pointers(["Section"]));
+  const coverage = { "docs/spec.md": ["Section"] };
+  assert.deepEqual(
+    await f.turn(),
+    process.platform === "win32" ? coverage : { ...coverage, docs: [] },
+  );
 });
 
 for (const failure of ["EACCES", "invalid UTF-8"] as const) {
   test(`section source ${failure} remains a Stop failure rather than an absent section`, async (t) => {
     const f = await fixture(t);
     await f.write("docs/spec.md", "# Rules\nOriginal section\n");
-    await f.node("Section", 'resource: "../../docs/spec.md#Rules"');
+    await f.node("Section", 'files: ["docs/spec.md#Rules"]');
     await f.seal();
     await f.commit();
     let serialized = 0;
@@ -840,10 +919,9 @@ for (const failure of ["EACCES", "invalid UTF-8"] as const) {
       }
     } else {
       await fs.writeFile(path.join(f.checkout, "docs/spec.md"), Buffer.from([0xff]));
-      await assert.rejects(
-        runTurnHook("codex", { eventName: "Stop", cwd: f.checkout }, emit),
-        (caught) => (caught as NodeJS.ErrnoException).code === "ERR_ENCODING_INVALID_ENCODED_DATA",
-      );
+      await assert.rejects(runTurnHook("codex", { eventName: "Stop", cwd: f.checkout }, emit), {
+        message: "files names a section of docs/spec.md, which is not text",
+      });
     }
     assert.equal(serialized, 0);
     await assert.rejects(fs.access(path.join(f.systemRoot, "temp/stop-snapshots")), {

@@ -13,14 +13,15 @@ async function fixture(t: TestContext) {
   await initializeFixtureWorkspace(root);
   const system = path.join(root, ".tent"),
     adapter = openTestFs(system);
-  const paths = Array.from({ length: 8 }, (_, index) => `Node${index}/Node${index}.md`);
+  await adapter.writeFile("Top/Top.md", "---\nid: node-top000\ntype: goal\n---\n");
+  const paths = Array.from({ length: 8 }, (_, index) => `Top/Node${index}/Node${index}.md`);
   const old = new Date(Math.floor(Date.now() / 1000) * 1000 - 5000);
   for (const [index, file] of paths.entries()) {
     const filename = path.join(system, file);
     await fs.mkdir(path.dirname(filename), { recursive: true });
     await fs.writeFile(
       filename,
-      `---\nid: node-fingerprint${index}\ntype: prompt\ndescription: Stable facts\n---\nbody ${index}`,
+      `---\nid: node-fing0${index}\ntype: prompt\ndescription: Stable facts\n---\nbody ${index}`,
     );
     await fs.utimes(filename, old, old);
   }

@@ -1,57 +1,43 @@
-// Tent 系统目录路径合同：协作事实落在 workspace 内固定名 `.tent/`。
-// FsAdapter 的根是 tent system root（即 `<workspace>/.tent`），其内路径不再嵌套一层 `.tent/`。
-
-/** 工作区内固定的 Tent 系统目录名。 */
 export const TENT_SYSTEM_DIR = ".tent";
 
-/** Role Markdown documents (operational, not Nodes). */
-export const ROLES_DIR = "roles";
-export const ORDER_PATH = "order.json";
-/** Under .git, so the lock and its transient directories never reach a Node scan. */
-export const MUTATION_LOCK_PATH = ".git/mutation.lock";
-/** Structural marker for an initialized Tent system root. */
-export const INDEX_PATH = "index.md";
-/** Workspace identity and preserved custom settings. */
-export const WORKSPACE_SETTINGS_PATH = "settings.json";
-/** Published Card input, destination and reception facts. */
-export const CARDS_DIR = "cards";
 export const TEMP_DIR = "temp";
+export const MATERIAL_CACHE_DIR = TEMP_DIR + "/tent-material-cache";
+export const HISTORY_PATH = "history.sqlite";
+export const HISTORY_FILES = [
+  HISTORY_PATH,
+  HISTORY_PATH + "-journal",
+  HISTORY_PATH + "-wal",
+  HISTORY_PATH + "-shm",
+];
+export const VIEW_CANVAS_PATH = "canvas.json";
+export const VIEW_CANVAS_DIR = "canvas";
+export const SESSIONS_PATH = "sessions.json";
 
-/** Canonical Markdown identity file for a Node directory. */
-export function nodeNotePath(nodePath: string): string {
+export function nodeDocumentPath(nodePath: string): string {
   const separator = nodePath.lastIndexOf("/");
   const name = separator === -1 ? nodePath : nodePath.slice(separator + 1);
   return nodePath === "" ? ".md" : `${nodePath}/${name}.md`;
 }
 
-/** Canonical Node identity files, excluding managed operational documents. */
-export function isNodeNotePath(file: string): boolean {
-  if (isOperationalPath(file)) return false;
-  const end = file.lastIndexOf("/");
-  return end > 0 && file === nodeNotePath(file.slice(0, end));
+export const NODE_CREATE_TEMP_PREFIX = ".tent-create-";
+
+export function isNodeCreateTemporary(name: string): boolean {
+  return /^\.tent-create-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.tmp$/.test(name);
 }
 
-/** 不进入 Node 索引的顶层/路径前缀（相对 system root）。 */
+export function isNodeDocumentPath(file: string): boolean {
+  if (isOperationalPath(file)) return false;
+  return /\.(?:md|markdown)$/i.test(file);
+}
+
 export const OPERATIONAL_TOP_LEVEL = new Set([
   ".git",
-  ROLES_DIR,
-  CARDS_DIR,
   TEMP_DIR,
-  // 若仍见嵌套 .tent，视为系统区而非 Node。
+  VIEW_CANVAS_DIR,
+  SESSIONS_PATH,
+  ...HISTORY_FILES,
   TENT_SYSTEM_DIR,
 ]);
-
-/** Canonical Role Markdown path relative to the Tent system root. */
-export function roleDocumentPath(roleId: string): string {
-  return `${ROLES_DIR}/${roleId}.md`;
-}
-
-export function cardRecordPath(cardId: string): string {
-  return `${CARDS_DIR}/${cardId}.md`;
-}
-
-/** 系统注册表文件名（非 Node）。 */
-export const SYSTEM_REGISTRY_FILES = new Set([ORDER_PATH, WORKSPACE_SETTINGS_PATH, INDEX_PATH]);
 
 /**
  * 若 system root 目录名是 `.tent`，其父目录即 workspace 根。
@@ -68,13 +54,7 @@ export function workspaceRootFromSystemRoot(systemRoot: string): string | undefi
   return separator ? parent + separator : undefined;
 }
 
-/** 路径是否落在 operational pipeline（相对 system root，posix 风格）。 */
 export function isOperationalPath(relativePath: string): boolean {
   const path = relativePath.replace(/\\/g, "/").replace(/^\.\/+/, "");
   return OPERATIONAL_TOP_LEVEL.has(path.split("/")[0]!);
-}
-
-/** 是否为应排除在 Node 索引外的生成/系统文件名。 */
-export function isSystemNoteName(fileName: string): boolean {
-  return SYSTEM_REGISTRY_FILES.has(fileName);
 }

@@ -1,5 +1,51 @@
 # Tent release notes
 
+## 0.3.0
+
+Tent is now a context graph the user reads: a tree of what the user wants, what was said and given on the way, and what came of it, with a page that shows it over time. A workspace made by an earlier version is set up again: delete its `.tent/` and run `tent init`.
+
+### The graph
+
+- The graph is a tree. A `goal` is something the user wants, and only a goal has children. A `prompt` is what was said or given on the way to a goal and applies to everything under it. An `output` is what came of the goal it sits under. The top level holds one goal: why the project exists.
+- A Node is one Markdown file in its own directory, `<name>/<name>.md`; a directory inside another Node's directory is its child. Frontmatter holds `id`, `type` and `files`, and the first paragraph of the body is what Tent shows wherever it lists the Node.
+- `files` names the files, directories, file-name prefixes and Markdown sections a Node is about, from the Workspace root, so a Node keeps its files when it moves.
+- `tent node create` makes a Node. Everything after that is done to the files with the host's own tools: editing, renaming, moving and deleting. A Node refers to another with a link to its id, `[Sign-in](node-k2m9qa)`, which holds through renames and moves.
+- Every change to a Node or a Role is one event in history with the bytes before and after. `tent node history <node-id>` pages a Node's versions, also after it was deleted.
+- `.tent/` is an Open Knowledge Format v0.3 bundle and can be read without Tent.
+
+### Hooks
+
+- Start: when a session starts in a Workspace, Tent adds three lines to its context: what the graph is, where the top goal is, and to record what the user wants and settles before the turn ends.
+- Stop delivers the user's notes, names the Nodes that cover changed files or says when none cover them, and reports documents with problems.
+- Linked worktrees share one graph. A session's Stop checks the checkout where it started.
+
+### The page
+
+- `tent view` serves a page that shows the tree and follows the work as it is done. Its address stays the same from one run to the next.
+- The timeline has one bead for each turn. Moving along it redraws the tree as it stood at that moment.
+- A turn shows which Role's session made it, when, what the Agent last said, the files it changed and the Nodes those belong to. `Explain turn` asks the Agent to explain it, and the explanation plays across the tree with the Nodes it links marked.
+- A note reaches the Agent in the user's words at its next turn, or at once when it is addressed to a Role. It can be on a Node, a passage of it, several Nodes selected together, or a file a Node shows and a place in it: a point or an area of an image, a time in a video or audio file, lines of a text file.
+- Dragging on the canvas selects; dragging a goal changes its order among its siblings or the side of the top goal it grows on. The user can draw and write around the tree.
+- The page lists the Roles with their latest turns and shows the Workspace's `AGENTS.md`.
+- `tent view --output <new-file>` and the page's `Save as file` button write the page with the graph as it stands into one HTML file that opens in a browser on its own.
+
+### Roles
+
+- A Role is one document at `.tent/roles/<role>.md`, and its file name is its name.
+- `tent role tell <role> --from <role> --message <text>` leaves a message for a Role. `tent role listen <role>` delivers messages to a session as they arrive, and each host's plugin wakes a session that is idle. `tent role list` shows who is listening and what waits.
+- Cards are removed; a handoff is a message.
+
+### Mapping a project
+
+- `tent init` creates an empty `.tent/`, after `git init` when the folder is not in a repository.
+- `tent scan --draft <file>` reads file names and Git history and drafts the project's parts, each an `output` with the files it covers. The Agent writes the top goal, the goals the parts serve and the prompts the project's documents give, and `tent node create --draft <file>` saves what is written.
+- In a mapped Workspace, `tent scan` reports files no Node covers and outputs that have grown too large.
+
+### Plugin
+
+- Three Skills: `init`, `graph` and `role`, shown by the host as `tent:init`, `tent:graph` and `tent:role`.
+- Both plugins register the Start and Stop hooks.
+
 ## 0.2.1
 
 Tent now works at the two ends of an agent's turn. Before a change, `tent load` lists the Nodes for the files it will touch; at the end of the turn, Stop lists the Nodes covering what changed and asks the agent to correct each one against its own source. Agents read and edit Node, Role and Card files with their own tools, and any project can be mapped, not only code.

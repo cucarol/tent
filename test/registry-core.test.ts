@@ -16,13 +16,7 @@ import { scaffoldTent } from "../src/core/store/scaffold.js";
 import { makeTent } from "./helpers.js";
 import { editNode } from "./node-edit.js";
 
-const saveTags = (fs: NodeFs, nodeId: string, tags: string[]) =>
-  editNode(fs, nodeId, { frontmatter: { tags } });
-const tagsInUse = (nodes: Iterable<{ tags: string[] }>) => [
-  ...new Set([...nodes].flatMap(({ tags }) => tags)),
-];
-
-test("scaffoldTent:core 生成自包含帐骨架(index,不进 SPEC/CLAUDE/AGENTS)", async (t) => {
+test("scaffoldTent:core 生成自包含帐骨架(.ignore,不进 SPEC/CLAUDE/AGENTS)", async (t) => {
   const dir = await fs.mkdtemp(path.join(testScratchRoot(), "tent-scaffold-"));
   t.after(() =>
     removeTestFixture(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }),
@@ -37,7 +31,7 @@ test("scaffoldTent:core 生成自包含帐骨架(index,不进 SPEC/CLAUDE/AGENTS
   });
 
   const tent = await loadTent(fsa);
-  assert.deepEqual(tent.roots.map((box) => box.path).sort(), ["aim", "out"]);
+  assert.deepEqual(tent.roots.map((box) => box.path).sort(), ["aim"]);
   assert.match(await fsa.readFile("aim/aim.md"), /# demo · aim/);
   assert.match(await fsa.readFile("out/out.md"), /^type: output$/m);
   assert.equal(parseFrontmatter(await fsa.readFile("out/out.md")).body, "");
@@ -64,7 +58,11 @@ test("scaffoldTent:core 生成自包含帐骨架(index,不进 SPEC/CLAUDE/AGENTS
   await scaffoldTent(emptyFs, { name: "empty" });
   assert.deepEqual((await loadTent(emptyFs)).roots, []);
   assert.equal(await fsa.exists("temp/temp.md"), false);
-  assert.match(await fsa.readFile("index.md"), /okf_version: "0.2"/);
+  assert.equal(
+    await fsa.readFile(".ignore"),
+    "!*\n/history.sqlite\n/history.sqlite-journal\n/history.sqlite-wal\n/history.sqlite-shm\n",
+  );
+  assert.equal(await fsa.exists("index.md"), false);
   assert.equal(await fsa.exists("SPEC.md"), false);
   assert.equal(await fsa.exists("CLAUDE.md"), false);
   assert.equal(await fsa.exists("AGENTS.md"), false);
@@ -91,22 +89,22 @@ test("scaffoldTent:core 生成自包含帐骨架(index,不进 SPEC/CLAUDE/AGENTS
   );
 });
 
-test("tags frontmatter:数组往返且键序在 type 后", async () => {
+test("files frontmatter:数组往返且键序在 type 后", async () => {
   const body = "# 节点\n";
   const raw = serializeFrontmatter(
     {
       id: "node-tagged",
       type: "prompt",
-      tags: ["backend-hardening", "needs,quote"],
+      files: ["docs/", "needs,quote.md"],
       owner: "reviewer",
     },
     body,
     NODE_FRONTMATTER_KEY_ORDER,
   );
 
-  assert.match(raw, /type: prompt\ntags: \[backend-hardening, "needs,quote"\]\nowner: reviewer/);
+  assert.match(raw, /type: prompt\nfiles: \[docs\/, "needs,quote.md"\]\nowner: reviewer/);
   const parsed = parseFrontmatter(raw);
-  assert.deepEqual(parsed.data.tags, ["backend-hardening", "needs,quote"]);
+  assert.deepEqual(parsed.data.files, ["docs/", "needs,quote.md"]);
   assert.equal(parsed.data.owner, "reviewer");
   assert.equal(parsed.body, body);
 });
@@ -199,7 +197,7 @@ state: queued
   );
 });
 
-test("frontmatter round-trip:Obsidian block sequences are preserved as arrays", () => {
+test("frontmatter round-trip preserves block sequences as arrays", () => {
   const raw = String.raw`---
 id: node-paths
 type: output
@@ -236,56 +234,4 @@ workspace: "C:\\\\example\\\\_code\\\\Tent"
 ---
 `);
   assert.equal(parsed.data.workspace, String.raw`C:\\example\\_code\\Tent`);
-});
-
-test("tags are derived from Node documents and unchanged edits keep the bytes", async (t) => {
-  const dir = await makeTent(t);
-  const fsa = openTestFs(dir);
-  await fsa.writeFile("tags.json", "{not-json");
-  await saveTags(fsa, "node-p1", ["backend-hardening"]);
-  await saveTags(fsa, "node-o1", ["backend-hardening"]);
-  const note = "output/alpha仓库指针/alpha仓库指针.md";
-  const before = await fsa.readFile(note);
-  await saveTags(fsa, "node-o1", ["backend-hardening"]);
-  assert.equal(await fsa.readFile(note), before);
-  let tent = await loadTent(fsa);
-  assert.deepEqual(tagsInUse(tent.byId.values()), ["backend-hardening"]);
-  assert.deepEqual(
-    [...tent.byId.values()]
-      .filter((node) => node.tags.includes("backend-hardening"))
-      .map((node) => node.id)
-      .sort(),
-    ["node-o1", "node-p1"],
-  );
-  await saveTags(fsa, "node-p1", []);
-  tent = await loadTent(fsa);
-  assert.deepEqual(
-    [...tent.byId.values()]
-      .filter((node) => node.tags.includes("backend-hardening"))
-      .map((node) => node.id)
-      .sort(),
-    ["node-o1"],
-  );
-  assert.equal(await fsa.readFile("tags.json"), "{not-json");
-});
-
-test("Node write tags change only the document", async (t) => {
-  const dir = await makeTent(t);
-  const fsa = openTestFs(dir);
-  await saveTags(fsa, "node-p1", ["from-write"]);
-  assert.deepEqual(tagsInUse((await loadTent(fsa)).byId.values()), ["from-write"]);
-  await saveTags(fsa, "node-p1", []);
-  assert.deepEqual(tagsInUse((await loadTent(fsa)).byId.values()), []);
-  assert.equal(await fsa.exists("tags.json"), false);
-});
-
-test("a broken order file names itself and how to fix it", async (t) => {
-  const dir = await makeTent(t);
-  const fsa = openTestFs(dir);
-  await fs.writeFile(path.join(dir, "order.json"), "{not-json", "utf8");
-  await assert.rejects(
-    loadTent(fsa),
-    /\.tent\/order\.json is not valid JSON; fix it, or delete it to sort Nodes by name\./,
-  );
-  assert.equal(await fs.readFile(path.join(dir, "order.json"), "utf8"), "{not-json");
 });

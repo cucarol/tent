@@ -26,33 +26,17 @@ export type HistoryCommit = {
   objectIds: string[];
   changes: HistoryChange[];
 };
-export type PublicationObserver = { before(commit: string): Promise<void>; after(): Promise<void> };
 
-/** Immutable versions and publication; file recovery continues to belong to Core. */
 export interface DocumentHistory {
   close(): Promise<void>;
   currentCommit(): Promise<string | null>;
-  isPublished(commit: string): Promise<boolean>;
-  withPublicationObserver<T>(observer: PublicationObserver, action: () => Promise<T>): Promise<T>;
-  captureUnlocked(
-    changes: readonly DocumentChange[],
-    metadata?: CaptureMetadata,
-  ): Promise<CaptureResult>;
+  capture(changes: readonly DocumentChange[], metadata?: CaptureMetadata): Promise<CaptureResult>;
   read(version: DocumentVersion): Promise<string>;
   readVersions(versions: readonly DocumentVersion[]): Promise<string[]>;
-  readDirectory(commit: string, directory?: string): Promise<Map<string, string>>;
-  documentBlobs(): Promise<Map<string, string>>;
+  creationOrder(): Promise<Map<string, number>>;
+  currentDocuments(): Promise<Map<string, { fingerprint: string; version: DocumentVersion }>>;
   retainedPaths(): Promise<string[]>;
-  changedRetainedDocuments(
-    documents: readonly { path: string; raw: string }[],
-  ): Promise<{ path: string; raw: string; previousRaw: string }[]>;
   pathVersions(file: string): Promise<{ first?: DocumentVersion; latest?: DocumentVersion }>;
-  firstCommitTimes(files: readonly string[]): Promise<Map<string, string>>;
-  cardQueueTimes(
-    head: string,
-    files: readonly string[],
-  ): Promise<{ published: Map<string, string>; returned: Map<string, string> }>;
-  completedCardPaths(completed: (file: string, raw: string) => boolean): Promise<Set<string>>;
   nodeVersionPage(
     nodeId: string,
     start: number,

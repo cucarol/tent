@@ -8,18 +8,12 @@ import {
 } from "../core/return/section-fingerprint.js";
 type StopMaterialFile = { path: string; heading?: string };
 import { readStructureSource } from "./source-observation.js";
-import { FileLockBusyError, withFileLock } from "./file-lock.js";
 
 type Section = Required<StopMaterialFile>;
-/** One record entry: a linked section's fingerprint, with the heading line that selected it. */
 export type SectionEntry = { heading: string } & SectionPrint;
 type Changed = Map<string, Section & SectionPrint>;
 export type StopSections = { changed: Changed; observed: Changed };
 
-/**
- * One record per linked file within a checkout-specific Stop scope. Stop appends, and the
- * last entry for a heading wins.
- */
 const recordPath = (systemRoot: string, workspacePath: string) =>
   path.join(
     systemRoot,
@@ -30,27 +24,6 @@ const recordPath = (systemRoot: string, workspacePath: string) =>
       .digest("hex"),
   );
 
-/**
- * Reading a linked file and writing its record happen under one short lock, so the record
- * lists versions in the order they were read. The guard is reclaimed only once its holder
- * has exited. A hook that cannot take it in half a second gets undefined and writes
- * nothing, which can only repeat a reminder later.
- */
-export async function withRecordLock<T>(
-  systemRoot: string,
-  workspacePath: string,
-  action: () => Promise<T>,
-): Promise<{ value: T } | undefined> {
-  const record = recordPath(systemRoot, workspacePath);
-  await fs.mkdir(path.dirname(record), { recursive: true });
-  try {
-    return { value: await withFileLock(`${record}.lock`, action, { waitMs: 500, flush: false }) };
-  } catch (error) {
-    if (error instanceof FileLockBusyError) return undefined;
-    throw error;
-  }
-}
-
 export async function readText(filename: string): Promise<string | undefined> {
   try {
     return await fs.readFile(filename, "utf8");
@@ -60,9 +33,9 @@ export async function readText(filename: string): Promise<string | undefined> {
   }
 }
 
-async function readSectionSource(filename: string): Promise<string | undefined> {
+async function readSectionSource(workspace: string, file: string): Promise<string | undefined> {
   try {
-    return await readStructureSource(filename);
+    return await readStructureSource(path.join(workspace, file), file);
   } catch (error) {
     if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return;
     throw error;
@@ -103,7 +76,9 @@ async function appendRecord(
   workspacePath: string,
   entries: readonly SectionEntry[],
 ): Promise<void> {
-  await fs.appendFile(recordPath(systemRoot, workspacePath), rows(entries));
+  const record = recordPath(systemRoot, workspacePath);
+  await fs.mkdir(path.dirname(record), { recursive: true });
+  await fs.appendFile(record, rows(entries));
 }
 
 export function byFile<T extends Section>(sections: Iterable<T>): Map<string, T[]> {
@@ -116,8 +91,7 @@ export function byFile<T extends Section>(sections: Iterable<T>): Map<string, T[
 }
 
 /**
- * Sections whose fingerprint differs from the record, as read now.
- * A section without a record is unknown, so it is recorded and stays quiet.
+ * Stop holds the checkout lock through observation and settlement.
  */
 export async function changedSections(
   systemRoot: string,
@@ -131,36 +105,33 @@ export async function changedSections(
     [...byFile(sections.values()).values()].map(async (file) => {
       const workspacePath = file[0]!.path;
       const recordKey = path.resolve(workspaceRoot, workspacePath);
-      const observe = async () => {
-        const record = await readRecord(systemRoot, recordKey);
-        const prints = sectionFingerprints(
-          await readSectionSource(path.join(workspaceRoot, workspacePath)),
-          file.map(({ heading }) => {
-            const line = record.get(heading)?.line;
-            return line === undefined ? { heading } : { heading, line };
-          }),
-        );
-        const previousRaw =
-          baseline && file.some((section) => !record.has(section.heading))
-            ? await baseline(workspacePath)
-            : undefined;
-        const previous =
-          previousRaw === undefined ? undefined : sectionFingerprints(previousRaw, file);
-        for (const section of file) {
-          const print = prints.get(section.heading)!;
-          const recorded = record.get(section.heading);
-          if (!recorded) {
-            observed.set(sectionKey(section.path, section.heading), { ...section, ...print });
-            const old = previous?.get(section.heading);
-            if (old && old.fingerprint !== print.fingerprint)
-              changed.set(sectionKey(section.path, section.heading), { ...section, ...print });
-          } else if (recorded.fingerprint !== print.fingerprint) {
+      const record = await readRecord(systemRoot, recordKey);
+      const prints = sectionFingerprints(
+        await readSectionSource(workspaceRoot, workspacePath),
+        file.map(({ heading }) => {
+          const line = record.get(heading)?.line;
+          return line === undefined ? { heading } : { heading, line };
+        }),
+      );
+      const previousRaw =
+        baseline && file.some((section) => !record.has(section.heading))
+          ? await baseline(workspacePath)
+          : undefined;
+      const previous =
+        previousRaw === undefined ? undefined : sectionFingerprints(previousRaw, file);
+      for (const section of file) {
+        const print = prints.get(section.heading)!;
+        const recorded = record.get(section.heading);
+        if (!recorded) {
+          observed.set(sectionKey(section.path, section.heading), { ...section, ...print });
+          const old = previous?.get(section.heading);
+          if (old && old.fingerprint !== print.fingerprint)
             changed.set(sectionKey(section.path, section.heading), { ...section, ...print });
-            observed.set(sectionKey(section.path, section.heading), { ...section, ...print });
-          }
+        } else if (recorded.fingerprint !== print.fingerprint) {
+          changed.set(sectionKey(section.path, section.heading), { ...section, ...print });
+          observed.set(sectionKey(section.path, section.heading), { ...section, ...print });
         }
-      };
-      if (!(await withRecordLock(systemRoot, recordKey, observe))) await observe();
+      }
     }),
   );
   return { changed, observed };
@@ -176,18 +147,14 @@ export async function settleSections(
   sections: StopSections,
 ): Promise<void> {
   await Promise.all(
-    [...byFile(sections.observed.values()).values()].map((file) =>
-      withRecordLock(systemRoot, path.resolve(workspaceRoot, file[0]!.path), async () => {
-        const now = sectionFingerprints(
-          await readSectionSource(path.join(workspaceRoot, file[0]!.path)),
-          file,
-        );
-        const settled = file.filter(
-          (section) => now.get(section.heading)!.fingerprint === section.fingerprint,
-        );
-        if (settled.length)
-          await appendRecord(systemRoot, path.resolve(workspaceRoot, file[0]!.path), settled);
-      }),
-    ),
+    [...byFile(sections.observed.values()).values()].map(async (file) => {
+      const workspacePath = file[0]!.path;
+      const now = sectionFingerprints(await readSectionSource(workspaceRoot, workspacePath), file);
+      const settled = file.filter(
+        (section) => now.get(section.heading)!.fingerprint === section.fingerprint,
+      );
+      if (settled.length)
+        await appendRecord(systemRoot, path.resolve(workspaceRoot, workspacePath), settled);
+    }),
   );
 }

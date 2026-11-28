@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import { repositoryCommand } from "./repository-command.js";
+import { CommandDiagnostic, shellWord } from "../core/base/validation-message.js";
 
-/** Initialization is the only project command allowed to create a repository. */
 export async function initializeProjectGit(root: string): Promise<boolean> {
   await fs.mkdir(root, { recursive: true });
   try {
@@ -10,7 +10,9 @@ export async function initializeProjectGit(root: string): Promise<boolean> {
   } catch (error) {
     const code = (error as { code?: string | number }).code;
     if (code === "ENOENT")
-      throw new Error(`Tent needs Git; install Git, then run tent new ${root}`);
+      throw new CommandDiagnostic(
+        `Tent needs Git; install Git, then run tent init ${shellWord(root)}`,
+      );
     if (code !== 128) throw error;
   }
   await repositoryCommand(root, ["init", "--quiet"]);

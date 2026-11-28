@@ -1,5 +1,4 @@
 import { SqliteDocumentHistory } from "../../src/fs/sqlite-history.js";
-import { runRoleCommand } from "../../src/cli/role-commands.js";
 import { DatabaseSync } from "../../src/fs/sqlite-runtime.js";
 
 process.once("message", async () => {
@@ -13,10 +12,7 @@ process.once("message", async () => {
   };
   try {
     const input = JSON.parse(process.argv[3]!);
-    const value =
-      input.kind === "read"
-        ? await history.currentCommit()
-        : await runRoleCommand("delete", input.args, { workspace: input.workspace });
+    const value = await history.currentCommit();
     process.send!({ phase: "result", ok: true, value, elapsed: performance.now() - started });
   } catch (error) {
     process.send!({

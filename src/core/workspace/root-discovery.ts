@@ -1,43 +1,61 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { createHash } from "node:crypto";
 import { linkedMainCheckout, readGitCheckout } from "./git-checkout.js";
 
-export type TentRootProbe = (root: string) => Promise<boolean>;
-export type RejectedRootMarker = { root: string; digest: string };
-/** Byte identity only; marker interpretation belongs to the complete Core parser. */
-export const rootMarkerDigest = (raw: Uint8Array) => createHash("sha256").update(raw).digest("hex");
+type TentRootProbe = (root: string) => Promise<boolean>;
 
-/** Shared checkout/root routing; marker interpretation stays with the caller's authority. */
+const stat = (filename: string) =>
+  fs.stat(filename).catch((error) => {
+    if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+    return undefined;
+  });
+
 export async function discoverTentSystemRoot(
   cwd: string,
   probe: TentRootProbe,
   stopAt?: string,
 ): Promise<string | undefined> {
   const start = path.resolve(cwd);
-  let dir = start;
   const boundary = stopAt ? path.resolve(stopAt) : undefined;
-  for (;;) {
-    const direct = await probe(dir);
-    if (direct) return dir;
-    const nested = path.join(dir, ".tent");
-    const child = await probe(nested);
-    if (child) return nested;
-    if (
-      await fs.lstat(path.join(dir, ".git")).catch((error) => {
-        if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
-        return undefined;
-      })
-    ) {
-      const checkout = await readGitCheckout(dir);
-      const main = checkout ? await linkedMainCheckout(checkout) : undefined;
-      return main
-        ? discoverTentSystemRoot(path.join(main, path.relative(dir, start)), probe, main)
-        : undefined;
+  let candidate: string | undefined;
+  let search = true;
+  for (let dir = start; ; dir = path.dirname(dir)) {
+    const checkout = await readGitCheckout(dir);
+    if (checkout?.linked) {
+      const main = await linkedMainCheckout(checkout);
+      if (!main) return undefined;
+      const counterpart = (folder: string) => path.join(main, path.relative(dir, folder));
+      return discoverTentSystemRoot(
+        counterpart(start),
+        probe,
+        boundary ? counterpart(boundary) : main,
+      );
     }
-    if (boundary && dir === boundary) return;
-    const parent = path.dirname(dir);
-    if (parent === dir) return;
-    dir = parent;
+    if (
+      !checkout &&
+      (await stat(path.join(dir, "HEAD")))?.isFile() &&
+      (await stat(path.join(dir, "objects")))?.isDirectory() &&
+      (await stat(path.join(dir, "refs")))?.isDirectory()
+    )
+      return undefined;
+    if (search && !candidate) {
+      const child = path.join(dir, ".tent");
+      if (await probe(dir)) candidate = dir;
+      else if (await probe(child)) candidate = child;
+    }
+    if (checkout) return candidate;
+    if (dir === boundary) search = false;
+    if (dir === path.dirname(dir)) return undefined;
   }
+}
+
+export async function mainWorkspaceDirectory(
+  directory: string,
+  checkoutRoot: string,
+): Promise<string> {
+  const checkout = await readGitCheckout(checkoutRoot);
+  if (!checkout?.linked) return directory;
+  const main = await linkedMainCheckout(checkout);
+  if (!main) throw new Error("Cannot find the main Git checkout for " + checkoutRoot);
+  return path.join(main, path.relative(checkoutRoot, directory));
 }

@@ -1,12 +1,7 @@
-import path from "node:path";
-import { nodeNotePath } from "../core/base/paths.js";
-import { materialLocator, localMaterialPath } from "../core/base/material.js";
-import { markdownMaterialHeading } from "../core/base/material-section.js";
+import { nodeDocumentPath } from "../core/base/paths.js";
 
-/** Discovery addresses are directly usable by the host's file reader. */
-export function workspaceReadPaths<T>(value: T, workspaceRoot: string): T {
-  if (Array.isArray(value))
-    return value.map((item) => workspaceReadPaths(item, workspaceRoot)) as T;
+export function workspaceReadPaths<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((item) => workspaceReadPaths(item)) as T;
   if (!value || typeof value !== "object") return value;
   const item = { ...value } as Record<string, unknown>;
   const originalPath = typeof item.path === "string" ? item.path : undefined;
@@ -17,33 +12,8 @@ export function workspaceReadPaths<T>(value: T, workspaceRoot: string): T {
     (item.kind !== "node" && typeof item.id === "string" && item.id.startsWith("node-"));
   const nodeOwner = nodeDirectory || item.kind === "node";
   const document =
-    owner && nodeDirectory && !originalPath?.startsWith(".tent/") ? nodeNotePath(owner) : owner;
-  if (owner) {
-    if (nodeOwner) item.path = `.tent/${document}`;
-    else if (
-      typeof item.cardId === "string" ||
-      typeof item.roleId === "string" ||
-      item.kind === "card" ||
-      item.kind === "role"
-    )
-      item.path = `.tent/${owner}`;
-  }
-  if (owner && Array.isArray(item.sources))
-    item.sources = item.sources.map((source) => {
-      if (!source || typeof source.resource !== "string") return source;
-      try {
-        const locator = materialLocator(source.resource, document!, true);
-        const filename = localMaterialPath(locator, workspaceRoot);
-        const heading = markdownMaterialHeading(locator);
-        return {
-          ...source,
-          ...(filename ? { path: path.relative(workspaceRoot, filename).replace(/\\/g, "/") } : {}),
-          ...(heading ? { heading } : {}),
-        };
-      } catch {
-        return source;
-      }
-    });
+    owner && nodeDirectory && !originalPath?.startsWith(".tent/") ? nodeDocumentPath(owner) : owner;
+  if (owner && nodeOwner) item.path = `.tent/${document}`;
   for (const key of [
     "items",
     "node",
@@ -55,6 +25,6 @@ export function workspaceReadPaths<T>(value: T, workspaceRoot: string): T {
     "target",
     "currentReferences",
   ])
-    if (key in item) item[key] = workspaceReadPaths(item[key], workspaceRoot);
+    if (key in item) item[key] = workspaceReadPaths(item[key]);
   return item as T;
 }

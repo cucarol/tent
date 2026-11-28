@@ -1,0 +1,4 @@
+interface:
+  display_name: "Tent Graph"
+  short_description: "Read and write the project's context graph"
+  default_prompt: "Use $tent:graph to read what Tent holds about this work and record what it settles."

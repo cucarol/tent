@@ -7,7 +7,7 @@ import { DatabaseSync } from "../src/fs/sqlite-runtime.js";
 
 /** Every Tent has a history, so a fixture's does too. Synchronous, and no fsync: fixtures are many. */
 export function ensureTestHistory(systemRoot: string): void {
-  const file = path.join(systemRoot, ".git/history.sqlite");
+  const file = path.join(systemRoot, "history.sqlite");
   if (existsSync(file)) return;
   mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
@@ -39,4 +39,8 @@ export async function removeTestFixture(root: string, options: Parameters<typeof
     }
   }
   await fs.rm(root, options);
+}
+
+export function fixtureFile(adapter: NodeFs, file: string): string {
+  return path.join(opened.get(adapter)!, file);
 }

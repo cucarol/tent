@@ -6,7 +6,7 @@ Thanks for helping improve Tent.
 
 - Put behavioral rules in `src/core/`.
 - Keep the CLI as a thin entrypoint to Core and filesystem helpers.
-- Keep Node, Role and Card behavior in Core and SPEC.
+- Keep Node behavior in Core and SPEC.
 - Keep context documents outside operational directories such as `temp/`.
 - Keep changes scoped and add tests for observable behavior.
 
@@ -43,7 +43,7 @@ New current-product `*.test.ts` files are included in **full** and **fast** by d
 
 List selected files without running: `node --import tsx scripts/run-tests.ts full --list` (also `fast` / `integration`).
 
-OKF checks run offline against the pinned `docs/upstream/okf-SPEC.md`; when the daily `OKF upstream` workflow (`npm run okf:upstream`) goes red, the `main` Role refreshes the copy with `npm run okf:upstream -- --update` within a week and sends a Card to the `judge` Role to re-check every OKF reference.
+OKF checks run offline against the pinned `docs/upstream/okf-SPEC.md`.
 
 Generated `cli.mjs` is intentionally ignored. `npm run build` recreates it before package tests or packaging. `npm run plugin:build` creates a new complete plugin directory without overwriting an existing delivery.
 
@@ -53,6 +53,8 @@ Pull requests should explain the behavior change, tests added, and any compatibi
 
 Changes to the data model, lifecycle actions, or manifest contracts should start as a design note or issue discussion. Implementation should follow an explicit decision rather than silently redefining the format in a frontend.
 
-Edit release versions only in `package.json`. Root and plugin builds generate the matching version in the delivery manifests; do not maintain those version fields by hand.
+Edit release versions only in `package.json`. The plugin build writes that version into each host's delivery manifest.
 
 Run `npm run format` for source, test and build scripts; `npm run format:check` verifies their shared 100-column Prettier configuration. Source filenames use kebab-case.
+
+Keep comments few. Write one where the code alone would not show why it is the way it is. What a feature does is written in `docs/SPEC.md` and in the page’s Help, and a comment does not say it a second time.

@@ -6,8 +6,6 @@ import { spawn } from "node:child_process";
 import test, { type TestContext } from "node:test";
 import { DatabaseSync } from "../src/fs/sqlite-runtime.js";
 import { SqliteDocumentHistory } from "../src/fs/sqlite-history.js";
-import { createRoleContext } from "../src/core/read/role-context.js";
-import { createCardDocument } from "../src/core/graph/card-document.js";
 import { scaffoldInWorkspace } from "./scaffold.js";
 import { testScratchRoot, initializeFixtureHistory } from "./scratch.js";
 import { openTestFs, removeTestFixture } from "./node-fs.js";
@@ -21,12 +19,10 @@ async function fixture(t: TestContext) {
   const system = path.join(root, ".tent"),
     adapter = openTestFs(system);
   await initializeFixtureHistory(system);
-  const created = await createRoleContext(adapter, {
-    roleId: "role-shared",
-    title: "Shared",
-    body: "initial",
-  });
-  return { root, system, adapter, created };
+  await adapter.history.capture([
+    { path: "A/A.md", raw: "---\nid: node-a\ntype: goal\n---\ninitial" },
+  ]);
+  return { root, system, adapter };
 }
 
 async function duringExclusive(t: TestContext, system: string, input: unknown) {
@@ -74,7 +70,7 @@ async function duringExclusive(t: TestContext, system: string, input: unknown) {
       }, reject);
     });
   await message("ready");
-  const db = new DatabaseSync(path.join(system, ".git/history.sqlite"));
+  const db = new DatabaseSync(path.join(system, "history.sqlite"));
   let released = false,
     timer: ReturnType<typeof setTimeout> | undefined;
   const release = () => {
@@ -124,37 +120,10 @@ test(
   },
 );
 
-test(
-  "fresh Role CLI opening waits for EXCLUSIVE then reports the original refusal",
-  { timeout: 20000 },
-  async (t) => {
-    const f = await fixture(t);
-    await createCardDocument(f.adapter, {
-      cardId: "card-waiting",
-      prompt: "Work",
-      target: "role-shared",
-    });
-    const head = await f.adapter.history.currentCommit();
-    const result = await duringExclusive(t, f.system, {
-      kind: "write",
-      workspace: f.root,
-      args: ["role-shared"],
-    });
-    assert.equal(result.ok, true, result.stack);
-    assert.equal(result.releasedBeforeResult, true);
-    assert.equal(result.value.exitCode, 1);
-    assert.match(result.value.stderr, /Role has unfinished Cards: card-waiting/);
-    assert.doesNotMatch(result.value.stderr, /database is locked/);
-    assert.equal(await f.adapter.exists(f.created.path), true);
-    assert.equal(await f.adapter.history.currentCommit(), head);
-    assert.match(await f.adapter.history.read(f.created.version!), /initial/);
-  },
-);
-
 test("opening still rejects an unsupported format and releases its failed connection", async (t) => {
   const f = await fixture(t);
   await f.adapter.close();
-  const file = path.join(f.system, ".git/history.sqlite"),
+  const file = path.join(f.system, "history.sqlite"),
     db = new DatabaseSync(file);
   db.exec("PRAGMA user_version=9");
   db.close();

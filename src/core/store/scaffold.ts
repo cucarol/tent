@@ -1,22 +1,11 @@
 import { FsAdapter } from "./adapter.js";
-import { randomUUID } from "node:crypto";
-import {
-  NODE_FRONTMATTER_KEY_ORDER,
-  parseFrontmatter,
-  serializeFrontmatter,
-} from "../base/frontmatter.js";
+import { NODE_FRONTMATTER_KEY_ORDER, serializeFrontmatter } from "../base/frontmatter.js";
 import { normalizeOptionalNodeType } from "../base/node-type.js";
-import { nodeNotePath } from "./tree.js";
-import { isNodeId, makeUniqueNodeId } from "../base/id.js";
-import {
-  INDEX_PATH,
-  OPERATIONAL_TOP_LEVEL,
-  TEMP_DIR,
-  WORKSPACE_SETTINGS_PATH,
-  isSystemNoteName,
-} from "../base/paths.js";
+import { nodeDocumentPath } from "../base/paths.js";
+import { invalidNodeIdText, isNodeId, makeUniqueNodeId } from "../base/id.js";
+import { CommandDiagnostic } from "../base/validation-message.js";
+import { HISTORY_FILES, OPERATIONAL_TOP_LEVEL, TEMP_DIR } from "../base/paths.js";
 
-/** Optional explicit Nodes for internal fixtures and import operations. */
 export interface ScaffoldNode {
   name: string; // 文件夹名 = 框身份(真名)
   type: string; // canonical direct Node type marker
@@ -26,14 +15,9 @@ export interface ScaffoldNode {
 
 export interface ScaffoldTentOptions {
   name: string;
-  /** Explicit Nodes only; ordinary initialization starts empty. */
   nodes?: ScaffoldNode[];
 }
 
-/**
- * 在 **tent system root**（`<workspace>/.tent`）上 scaffold。
- * 调用方须把 FsAdapter 根指向 system root；本函数不写外置 vault 双路径。
- */
 export async function scaffoldTent(fs: FsAdapter, options: ScaffoldTentOptions): Promise<void> {
   const name = options.name.trim();
   if (!name) throw new Error("Tent name cannot be empty.");
@@ -41,9 +25,9 @@ export async function scaffoldTent(fs: FsAdapter, options: ScaffoldTentOptions):
   const usedIds = new Set<string>();
   for (const node of options.nodes ?? []) {
     const nodeName = validateNodeName(node.name);
-    const type = normalizeOptionalNodeType(node.type, `Node ${nodeName} type`);
+    const type = normalizeOptionalNodeType(node.type);
     const id = node.id?.trim() || makeUniqueNodeId(usedIds);
-    if (!isNodeId(id)) throw new Error(`Scaffold Node id must use canonical node-* form: ${id}`);
+    if (!isNodeId(id)) throw new Error(invalidNodeIdText(id));
     usedIds.add(id);
     const frontmatter: Record<string, unknown> = { id, type };
     await writeNode(fs, nodeName, frontmatter, node.body ?? "");
@@ -51,23 +35,7 @@ export async function scaffoldTent(fs: FsAdapter, options: ScaffoldTentOptions):
 
   await fs.mkdir(TEMP_DIR);
 
-  await fs.writeFile(INDEX_PATH, tentIndexMarker());
-  await fs.writeFile(
-    WORKSPACE_SETTINGS_PATH,
-    JSON.stringify({ workspaceId: `ws-${randomUUID()}` }, null, 2) + "\n",
-  );
-}
-
-/** True when raw content is a structural Tent index marker (OKF 0.2). */
-export function isValidTentIndexMarker(raw: string): boolean {
-  try {
-    const { data } = parseFrontmatter(raw);
-    return (
-      data.type === undefined && (data.okf_version === undefined || data.okf_version === "0.2")
-    );
-  } catch {
-    return false;
-  }
+  await fs.writeFile(".ignore", ["!*", ...HISTORY_FILES.map((file) => "/" + file), ""].join("\n"));
 }
 
 /**
@@ -78,7 +46,7 @@ const WINDOWS_RESERVED_NAME =
   /^(?:con|prn|aux|nul|(?:com|lpt)[1-9\u00b9\u00b2\u00b3]) *(?:\..*)?$/i;
 
 /** Names become directories on every platform, so Windows file-name rules apply everywhere. */
-export function validateNodeName(value: string, parentPath = ""): string {
+export function validateNodeName(value: string): string {
   // Check the raw input, so trimming never hides a tab, newline or control character at either end.
   if (/[\r\n\u2028\u2029]/.test(value)) throw new Error("Node name cannot contain newlines.");
   if (value.includes("\t")) throw new Error("Node name cannot contain a tab.");
@@ -97,22 +65,17 @@ export function validateNodeName(value: string, parentPath = ""): string {
     name === "." ||
     name === ".." ||
     name.startsWith(".git") ||
-    OPERATIONAL_TOP_LEVEL.has(name) ||
-    (!parentPath && isSystemNoteName(name))
+    name === "index" ||
+    name === "log" ||
+    OPERATIONAL_TOP_LEVEL.has(name)
   ) {
     throw new Error(`Node name is reserved or excluded from the Node index: ${name}.`);
   }
   if (name.endsWith("."))
     throw new Error("Node name cannot end with a dot; Windows removes trailing dots.");
   if (WINDOWS_RESERVED_NAME.test(name))
-    throw new Error(
-      `Node name ${name} is a reserved Windows device name (CON, PRN, AUX, NUL, COM1-COM9, LPT1-LPT9, COM¹-COM³, LPT¹-LPT³), with or without an extension.`,
-    );
+    throw new CommandDiagnostic(`${name} is a reserved file name on Windows.`);
   return name;
-}
-
-export function tentIndexMarker(): string {
-  return `---\nokf_version: "0.2"\n---\n# Index\n`;
 }
 
 async function writeNode(
@@ -123,7 +86,7 @@ async function writeNode(
 ): Promise<void> {
   await fs.mkdir(path);
   await fs.writeFile(
-    nodeNotePath(path),
+    nodeDocumentPath(path),
     serializeFrontmatter(frontmatter, body, NODE_FRONTMATTER_KEY_ORDER),
   );
 }

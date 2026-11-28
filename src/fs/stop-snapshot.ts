@@ -10,15 +10,6 @@ type GitSnapshot = {
   head: string | null;
   dirty: Record<string, string | null>;
   nodeProblems?: Record<string, string>;
-  /** The Tent history commit this checkout's last Stop saw. */
-  history?: string;
-  /** Reference problems of listed Nodes already reported, one key each. */
-  referenceProblems?: string[];
-};
-export type StopSettlement = {
-  nodeProblems?: Record<string, string>;
-  history?: string | null;
-  referenceProblems?: readonly string[];
 };
 const normalized = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
 const eligible = (file: string) =>
@@ -61,7 +52,6 @@ function quotedPath(file: string) {
 
 type HashWorker = {
   hash(files: string[]): Promise<string[]>;
-  /** Ends an unused worker and waits for Git to exit. */
   close(): Promise<void>;
 };
 
@@ -239,7 +229,6 @@ async function workingDigests(
   return digests;
 }
 
-/** Tree metadata supplies historical bytes' object identities without reading other files. */
 async function treeDigests(root: string, head: string | null) {
   const result = new Map<string, string>();
   if (!head) return result;
@@ -252,7 +241,6 @@ async function treeDigests(root: string, head: string | null) {
   return result;
 }
 
-/** The path after an entry's fixed space-separated fields. */
 const afterFields = (entry: string, count: number) => {
   let at = 0;
   for (let field = 0; field < count; field++) at = entry.indexOf(" ", at) + 1;
@@ -348,10 +336,8 @@ export async function observeStopChanges(
 ): Promise<{
   files: string[];
   previousNodeProblems: Record<string, string>;
-  previousHistory?: string;
-  previousReferenceProblems: ReadonlySet<string>;
   readPreviousFile(file: string): Promise<string | undefined>;
-  settle(settlement?: StopSettlement): Promise<void>;
+  settle(nodeProblems?: Record<string, string>): Promise<void>;
 }> {
   const root = await fs.realpath(path.resolve(checkoutRoot));
   const key = createHash("sha256").update(normalized(root)).digest("hex");
@@ -363,8 +349,6 @@ export async function observeStopChanges(
   return {
     files: observed.files.sort(),
     previousNodeProblems: previous?.nodeProblems ?? {},
-    ...(previous?.history ? { previousHistory: previous.history } : {}),
-    previousReferenceProblems: new Set(previous?.referenceProblems ?? []),
     async readPreviousFile(file) {
       if (
         !eligible(file) ||
@@ -376,19 +360,13 @@ export async function observeStopChanges(
       if (!baselineFiles.has(file)) return;
       return git(root, ["show", `${baseline.head}:${file}`]);
     },
-    async settle({
-      nodeProblems = previous?.nodeProblems ?? {},
-      history = previous?.history ?? null,
-      referenceProblems = previous?.referenceProblems ?? [],
-    }: StopSettlement = {}) {
+    async settle(nodeProblems = previous?.nodeProblems ?? {}) {
       await fs.mkdir(path.dirname(filename), { recursive: true });
       await durableReplace(
         filename,
         JSON.stringify({
           ...observed.current,
           nodeProblems,
-          ...(history ? { history } : {}),
-          referenceProblems: [...referenceProblems].sort(),
         }),
         "utf8",
       );

@@ -7,17 +7,16 @@ import { openTestFs, removeTestFixture } from "./node-fs.js";
 import { initializeFixtureHistory, testScratchRoot } from "./scratch.js";
 import { documentHeader } from "../src/core/graph/node-catalog.js";
 import { sqliteContentFingerprint } from "../src/fs/sqlite-history.js";
-import { listCardDocuments } from "../src/core/graph/card-document.js";
 
-const card = (id: string, body = "private body") =>
-  `---\ntype: card\nid: ${id}\nschemaVersion: 3\nstate: pending\ntarget: role-a\ntitle: ${id}\n---\n${body}`;
+const nodeText = (id: string, body = "private body") =>
+  `---\ntype: prompt\nid: ${id}\ntitle: ${id}\n---\n${body}`;
 
-async function fixture(t: TestContext, raw = card("card-a")) {
+async function fixture(t: TestContext, raw = nodeText("node-a")) {
   const root = await fs.mkdtemp(path.join(testScratchRoot(), "document-observation-"));
   t.after(() => removeTestFixture(root, { recursive: true, force: true }));
   await initializeFixtureHistory(root);
-  await fs.mkdir(path.join(root, "cards"));
-  const relative = "cards/card-a.md",
+  await fs.mkdir(path.join(root, "Fact"));
+  const relative = "Fact/Fact.md",
     filename = path.join(root, relative);
   await fs.writeFile(filename, raw);
   const old = new Date(Date.now() - 5000);
@@ -27,7 +26,7 @@ async function fixture(t: TestContext, raw = card("card-a")) {
     relative,
     filename,
     adapter: openTestFs(root),
-    cache: path.join(root, ".git/tent-material-cache/file-state.json"),
+    cache: path.join(root, "temp/tent-material-cache/file-state.json"),
   };
 }
 
@@ -46,11 +45,8 @@ function sourceOpens(t: TestContext, filename: string) {
   return () => count;
 }
 
-test("document observation caches only prefix and decoded-text fingerprint across adapters", async (t) => {
-  const bytes = Buffer.concat([
-    Buffer.from("\uFEFF" + card("card-a", "private body ")),
-    Buffer.from([0xff, 0xfe]),
-  ]);
+test("document observation caches only prefix and raw-byte fingerprint across adapters", async (t) => {
+  const bytes = Buffer.from("\uFEFF" + nodeText("node-a", "private body 😀"));
   const f = await fixture(t);
   await fs.writeFile(f.filename, bytes);
   const old = new Date(Date.now() - 5000);
@@ -58,7 +54,7 @@ test("document observation caches only prefix and decoded-text fingerprint acros
   const count = sourceOpens(t, f.filename);
   const expected = {
     content: documentHeader(bytes.toString("utf8")),
-    fingerprint: sqliteContentFingerprint(bytes.toString("utf8")),
+    fingerprint: sqliteContentFingerprint(bytes),
   };
   assert.deepEqual(await f.adapter.readFrontmatterWithFingerprint(f.relative), expected);
   assert.equal(count(), 1);
@@ -73,15 +69,15 @@ test("current stat detects body/header edits with restored mtime and path replac
   const f = await fixture(t);
   const first = await f.adapter.readFrontmatterWithFingerprint(f.relative);
   const times = await fs.stat(f.filename);
-  const changed = card("card-a", "PRIVATE BODY");
-  assert.equal(Buffer.byteLength(changed), Buffer.byteLength(card("card-a")));
+  const changed = nodeText("node-a", "PRIVATE BODY");
+  assert.equal(Buffer.byteLength(changed), Buffer.byteLength(nodeText("node-a")));
   await fs.writeFile(f.filename, changed);
   await fs.utimes(f.filename, times.atime, times.mtime);
   const next = await f.adapter.readFrontmatterWithFingerprint(f.relative);
   assert.equal(next.content, first.content);
   assert.notEqual(next.fingerprint, first.fingerprint);
   assert.equal(next.fingerprint, sqliteContentFingerprint(changed));
-  const replacement = card("card-b", "PRIVATE BODY");
+  const replacement = nodeText("node-b", "PRIVATE BODY");
   await fs.writeFile(f.filename + ".new", replacement);
   await fs.utimes(f.filename + ".new", times.atime, times.mtime);
   await fs.rename(f.filename + ".new", f.filename);
@@ -108,7 +104,7 @@ test("missing/damaged cache, racy files and malformed headers reread complete cu
   const before = count();
   await read();
   assert.equal(count(), before + 1, "conservative one-second rule is retained");
-  const malformed = "---\nid: card-a\nprivate unterminated body";
+  const malformed = "---\nid: node-a\nprivate unterminated body";
   await fs.writeFile(f.filename, malformed);
   assert.deepEqual(await read(), {
     content: malformed,
@@ -138,29 +134,13 @@ test("a read error reaches the caller", async (t) => {
   }
 });
 
-test("Card lists read live headers and keep a diagnostic for an invalid one", async (t) => {
+test("invalid UTF-8 keeps its raw fingerprint and cannot be read as document text", async (t) => {
   const f = await fixture(t);
-  const retained = card("card-a");
-  await f.adapter.history.captureUnlocked([{ path: f.relative, raw: retained }]);
-  await fs.writeFile(path.join(f.root, "cards/card-b.md"), card("card-b", "B"));
-  await f.adapter.history.captureUnlocked([{ path: "cards/card-b.md", raw: card("card-b", "B") }]);
-  await fs.writeFile(
-    path.join(f.root, "cards/card-c.md"),
-    "---\ntype: card\nid: card-c\nstate: strange\n---\ninvalid",
-  );
-  const pending = await listCardDocuments(f.adapter, { state: "pending" });
-  assert.deepEqual(
-    pending.items.filter((i) => !i.diagnostic).map((i) => i.cardId),
-    ["card-a", "card-b"],
-  );
-  assert.ok(pending.items.some((i) => i.cardId === "card-c" && i.diagnostic));
-  await fs.writeFile(
-    f.filename,
-    retained.replace("state: pending", "state: consumed\nreceivedBy: role-a"),
-  );
-  const after = await listCardDocuments(f.adapter, { state: "pending" });
-  assert.equal(
-    after.items.some((i) => i.cardId === "card-a"),
-    false,
-  );
+  const bytes = Buffer.concat([Buffer.from(nodeText("node-aaaaaa")), Buffer.from([0xff])]);
+  await fs.writeFile(f.filename, bytes);
+  assert.deepEqual(await f.adapter.readFrontmatterWithFingerprint(f.relative), {
+    content: "",
+    fingerprint: sqliteContentFingerprint(bytes),
+  });
+  await assert.rejects(f.adapter.readFile(f.relative), /UTF-8/i);
 });

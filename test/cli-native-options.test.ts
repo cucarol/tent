@@ -1,15 +1,11 @@
 import { testScratchRoot } from "./scratch.js";
 import { removeTestFixture } from "./node-fs.js";
-import { initializeFixtureHistory } from "./scratch.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, type TestContext } from "node:test";
-import { runRoleCommand } from "../src/cli/role-commands.js";
-import { parseFrontmatter } from "../src/core/base/frontmatter.js";
-import { scaffoldInWorkspace } from "./scaffold.js";
 import { initializeFixtureRepository } from "./scratch.js";
 
 async function fixture(t: TestContext) {
@@ -58,64 +54,13 @@ function cli(cwd: string, args: string[], stdin = "") {
   });
 }
 
-test("Role validates option syntax before discovery", async (t) => {
-  const root = await fixture(t);
-  const dataDir = path.join(root, "absent");
-  for (const [run, sub, flag] of [[runRoleCommand, "create", "title"]] as const) {
-    for (const args of [
-      ["--unknown"],
-      [`--${flag}`],
-      [`--${flag}`, "--json"],
-      [`--${flag}`, "-value"],
-      ["--json=false"],
-    ]) {
-      const rejected = await run(sub, args, { cwd: root });
-      assert.equal(rejected.exitCode, 1);
-      assert.match(rejected.stderr, /Unknown option|Unknown command|argument/);
-      await assert.rejects(fs.stat(dataDir), { code: "ENOENT" });
-    }
-  }
-});
-
-test("full direct CLI preserves Role text, Unicode, duplicate flags and stdin", async (t) => {
-  const root = await fixture(t);
-  const workspace = path.join(root, "workspace");
-  await scaffoldInWorkspace(workspace, { name: "Role and Hook arguments" });
-  await initializeFixtureHistory(path.join(workspace, ".tent"));
-  const run = async (command: string, sub: string, args: string[], stdin?: string) => {
-    const result = await cli(
-      root,
-      [command, sub, `--workspace=${workspace}`, "--json", ...args],
-      stdin,
-    );
-    assert.equal(result.code, 0, result.stderr);
-    return JSON.parse(result.stdout);
-  };
-  const saved = async (roleId: string) =>
-    parseFrontmatter(
-      await fs.readFile(path.join(workspace, ".tent/roles", `${roleId}.md`), "utf8"),
-    );
-  const text = "-- body=文本 😀\r\n\t spaces  \n";
-  const role = await run("role", "create", [
-    "--title=discard",
-    "--title=审查 😀",
-    "--body=discard",
-    `--body=${text}`,
-  ]);
-  assert.match(role.roleId, /^role-/);
-  assert.equal((await saved(role.roleId)).data.title, "审查 😀");
-  assert.equal((await saved(role.roleId)).body, text);
-  const piped = await run("role", "create", ["--title", "Piped", "--body", "-"], text + "stdin\n");
-  assert.equal((await saved(piped.roleId)).body, text + "stdin\n");
-});
-
-test("new parses only its own options in isolated directories", async (t) => {
+test("init parses only its own options in isolated directories", async (t) => {
   const root = await fixture(t);
   initializeFixtureRepository(root);
-  const created = await cli(root, ["new", "--", "--workspace-name"]);
+  const created = await cli(root, ["init", "--", "--workspace-name"]);
   assert.equal(created.code, 0, created.stderr);
   await fs.stat(path.join(root, "--workspace-name", ".tent"));
-  const rejected = await cli(root, ["new", "untouched", "--unknown"]);
+  const rejected = await cli(root, ["init", "untouched", "--unknown"]);
   assert.equal(rejected.code, 1);
   assert.match(rejected.stderr, /Unknown option|argument/);
   await assert.rejects(fs.stat(path.join(root, "untouched")), { code: "ENOENT" });

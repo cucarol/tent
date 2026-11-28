@@ -1,6 +1,5 @@
 import * as fs from "node:fs/promises";
 
-/** Publish prepared files or directories despite brief Windows sharing violations. */
 export async function renameWithRetry(from: string, to: string): Promise<void> {
   const attempts = process.platform === "win32" ? 10 : 1;
   for (let attempt = 0; attempt < attempts; attempt += 1) {

@@ -1,10 +1,4 @@
-import { isDeepStrictEqual } from "node:util";
 import { parseFrontmatter } from "../base/frontmatter.js";
-import { MaterialAddressError, validateMaterialAddresses } from "../base/material.js";
-import { normalizeOptionalNodeType } from "../base/node-type.js";
-import { normalizeTagList } from "../base/tags.js";
-import { nodeNotePath } from "../base/paths.js";
-import { assertStatusEdit } from "../base/document-status.js";
 
 export class NodeWriteError extends Error {
   constructor(
@@ -16,29 +10,7 @@ export class NodeWriteError extends Error {
   }
 }
 
-/** Reject a Node file Tent should not save over the previous bytes. */
-export function assertNodeEdit(nodePath: string, previousRaw: string, raw: string): void {
-  const previous = parseFrontmatter(previousRaw);
-  const next = parseFrontmatter(raw);
-  // The Node id is the document identity and cannot be changed here.
-  if (!isDeepStrictEqual(next.data.id, previous.data.id))
+export function assertNodeEdit(previousRaw: string, raw: string): void {
+  if (parseFrontmatter(raw).data.id !== parseFrontmatter(previousRaw).data.id)
     throw new NodeWriteError("INVALID_EDIT", "A Node's id cannot change.");
-  assertStatusEdit(previous.data, next.data);
-  normalizeOptionalNodeType(next.data.type);
-  if (next.data.tags !== undefined) normalizeTagList(next.data.tags);
-  validateNodeMaterials(next.data, nodePath, previous.data);
-}
-
-function validateNodeMaterials(
-  data: Record<string, unknown>,
-  nodePath: string,
-  previous: Record<string, unknown>,
-): void {
-  try {
-    validateMaterialAddresses(data, nodeNotePath(nodePath), previous);
-  } catch (error) {
-    if (error instanceof MaterialAddressError)
-      throw new NodeWriteError("INVALID_EDIT", error.message);
-    throw error;
-  }
 }

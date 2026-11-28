@@ -10,7 +10,6 @@ const optional = async (filename: string) =>
     return undefined;
   });
 
-/** Read Git's checkout pointers without starting Git or reading working files. */
 export async function readGitCheckout(root: string): Promise<GitCheckout | undefined> {
   const marker = path.join(root, ".git");
   const stat = await fs.stat(marker).catch((error) => {

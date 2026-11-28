@@ -1,0 +1,36 @@
+import path from "node:path";
+import { readdir } from "node:fs/promises";
+import { findTentSystemRoot } from "../core/workspace/status.js";
+import { formatStart, topGoal } from "../core/read/top-goal.js";
+import { readMarkdownHeader } from "../fs/markdown-header.js";
+
+export { writeHookOutput } from "./stdout.js";
+
+type StartInput = { eventName: unknown; cwd: unknown };
+
+export async function prepareStartHook(input: StartInput) {
+  if (input.eventName !== "SessionStart" || typeof input.cwd !== "string") return;
+  const systemRoot = await findTentSystemRoot(input.cwd);
+  if (!systemRoot) return;
+
+  const root = await topGoal({
+    listDir: async (directory) =>
+      (await readdir(path.join(systemRoot, directory), { withFileTypes: true })).map((entry) => ({
+        name: entry.name,
+        isDir: entry.isDirectory(),
+      })),
+    readFrontmatter: (file) => readMarkdownHeader(path.join(systemRoot, file)),
+  });
+  return formatStart(
+    systemRoot + path.sep,
+    root ? { name: root.name, absolutePath: path.resolve(systemRoot, root.file) } : undefined,
+  );
+}
+
+export async function runStartHook(
+  input: StartInput,
+  serialize: (context: string) => string | Promise<string>,
+): Promise<string> {
+  const context = await prepareStartHook(input);
+  return context === undefined ? "" : serialize(context);
+}

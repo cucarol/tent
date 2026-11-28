@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import path from "node:path";
 import { deserialize, serialize } from "node:v8";
+import { MATERIAL_CACHE_DIR } from "../core/base/paths.js";
 import { renameWithRetry } from "./rename-with-retry.js";
 
 type Scope<V> = <T>(
@@ -20,7 +21,7 @@ export async function withPersistedCache<V, T>(
   scope: Scope<V>,
   action: () => Promise<T>,
 ): Promise<T> {
-  const file = path.join(systemRoot, ".git", "tent-material-cache", name);
+  const file = path.join(systemRoot, MATERIAL_CACHE_DIR, name);
   let previous = new Map<string, V>();
   try {
     const saved = deserialize(await fs.readFile(file));

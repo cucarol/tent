@@ -22,4 +22,4 @@ function loadSqlite(): typeof import("node:sqlite") {
 
 export type DatabaseSync = import("node:sqlite").DatabaseSync;
 export type { SQLInputValue } from "node:sqlite";
-export const DatabaseSync = loadSqlite().DatabaseSync;
+export const { DatabaseSync, backup } = loadSqlite();

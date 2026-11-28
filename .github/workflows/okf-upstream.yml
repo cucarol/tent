@@ -3,8 +3,6 @@ name: OKF upstream
 # Compares the pinned docs/upstream/okf-SPEC.md with upstream okf/SPEC.md.
 # Kept out of ci.yml and release.yml so that `npm run check` stays offline.
 on:
-  schedule:
-    - cron: "23 3 * * *"
   workflow_dispatch:
 
 permissions:

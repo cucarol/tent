@@ -1,17 +1,15 @@
 import type { FsAdapter } from "../store/adapter.js";
 import { isHistoryDocument } from "../store/document-history.js";
-import { nodeNotePath } from "../base/paths.js";
 import { loadTent } from "../store/tree.js";
-import { type DocumentStatus } from "../base/document-status.js";
 
 /** A header observation is navigation data, never a full-document edit token. */
 export type CatalogNode = {
   nodeId: string;
   name: string;
   path: string;
+  file: string;
   type?: string;
   header: string;
-  status: DocumentStatus | null;
   invalid: boolean;
   parentNodeId: string | null;
   childNodeIds: string[];
@@ -27,7 +25,6 @@ export function documentHeader(raw: string): string {
   return raw.slice(0, closing.index + closing[0].length);
 }
 
-/** Fresh metadata scan; uses the same hierarchy, duplicate-ID and archive rules as mutations. */
 export async function loadNodeCatalog(fs: FsAdapter) {
   const run = () => loadCatalogInScope(fs);
   return fs.observationScope(run);
@@ -55,8 +52,8 @@ async function loadCatalogInScope(fs: FsAdapter) {
     name: node.name,
     path: node.path,
     type: node.type,
-    header: headers.get(nodeNotePath(node.path))!,
-    status: node.status,
+    file: node.file,
+    header: headers.get(node.file) ?? "",
     invalid: node.invalid,
     parentNodeId: node.parent?.id ?? null,
     childNodeIds: node.children.map((child) => child.id),

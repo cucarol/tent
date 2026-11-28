@@ -14,10 +14,11 @@ for (const count of [12, 120])
     await initializeFixtureWorkspace(workspace);
     const body =
       "Saved content.\n".repeat(3000) +
-      Array.from({ length: count }, (_, index) => `[missing ${index}](node-missing${index})`).join(
-        "\n",
-      );
-    const result = await runNodeCommand("create", ["Receipt", "--type", "prompt", "--body", body], {
+      Array.from(
+        { length: count },
+        (_, index) => `[missing ${index}](node-${index.toString(36).padStart(6, "0")})`,
+      ).join("\n");
+    const result = await runNodeCommand("create", ["Receipt", "--type", "goal", "--body", body], {
       workspace,
       json: true,
     });

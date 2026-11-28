@@ -29,125 +29,117 @@ async function fixture(t: TestContext) {
   return { root, tent, cli, read };
 }
 
-test("create stores description, repeated sources and stdin under the selected parent", async (t) => {
+test("create stores repeated Workspace files and stdin under the selected parent", async (t) => {
   const { root, cli, read } = await fixture(t);
   await fs.mkdir(path.join(root, "docs"));
   await fs.writeFile(path.join(root, "docs/spec.md"), "# Part\nFacts");
+  await fs.writeFile(path.join(root, "docs/comments.md"), "# Comments");
   const created = (
     await cli(
       "create",
       [
         "Child",
         "--id",
-        "node-child",
+        "node-child0",
         "--parent",
         "node-parent",
         "--type",
         "output",
-        "--description",
-        "Reusable facts.",
         "--body",
         "-",
-        "--resource",
+        "--file",
         "docs/spec.md#Part",
-        "--source",
-        "docs/spec.md",
-        "--source",
-        "customer discussion",
-        "--tags",
-        "evidence,ui",
+        "--file",
+        "docs/comments.md",
       ],
       "Exact body\n",
     )
   ).node;
-  assert.equal(created.nodeId, "node-child");
+  assert.equal(created.nodeId, "node-child0");
   assert.equal(created.path, ".tent/Parent/Child/Child.md");
   const saved = await read(created.path);
   assert.equal(saved.body, "Exact body\n");
-  assert.equal(saved.data.description, "Reusable facts.");
-  assert.equal(saved.data.resource, "../../../docs/spec.md#Part");
-  assert.deepEqual(saved.data.sources, [
-    { resource: "../../../docs/spec.md" },
-    { resource: "customer discussion" },
-  ]);
-  assert.deepEqual(saved.data.tags, ["evidence", "ui"]);
+  assert.deepEqual(saved.data.files, ["docs/spec.md#Part", "docs/comments.md"]);
 });
 
 test("create validates identity, parent and safe names before publishing a Node", async (t) => {
   const { root, cli, read } = await fixture(t);
-  await cli("create", ["Existing", "--id", "node-existing", "--type", "prompt"]);
-  for (const args of [
-    ["Duplicate", "--id", "node-existing", "--type", "goal"],
-    ["Missing parent", "--parent", "node-missing", "--type", "prompt"],
-    ["../Escape", "--type", "prompt"],
-    ["cards", "--type", "prompt"],
-    ["Invalid type", "--type", "output-asset"],
-    ["Missing type"],
-  ]) {
-    const result = await runNodeCommand("create", args, { workspace: root });
+  await cli("create", [
+    "Existing",
+    "--id",
+    "node-exist0",
+    "--type",
+    "prompt",
+    "--parent",
+    "node-parent",
+  ]);
+  for (const [args, message] of [
+    [
+      ["Duplicate", "--id", "node-exist0", "--type", "goal", "--parent", "node-parent"],
+      /node-exist0 already exists/,
+    ],
+    [["Missing parent", "--parent", "node-missng", "--type", "prompt"], /No Node node-missng/],
+    [
+      ["../Escape", "--type", "prompt", "--parent", "node-parent"],
+      /Node name cannot contain path separators/,
+    ],
+    [
+      ["Invalid type", "--type", "output-asset", "--parent", "node-parent"],
+      /--type is goal, prompt or output/,
+    ],
+    [["Missing type", "--parent", "node-parent"], /requires --type/],
+    [["Second top", "--type", "goal"], /already a top goal/],
+  ] as const) {
+    const result = await runNodeCommand("create", [...args], { workspace: root });
     assert.equal(result.exitCode, 1, JSON.stringify(args));
+    assert.match(result.stderr, message);
   }
-  assert.equal((await read(".tent/Existing/Existing.md")).data.id, "node-existing");
-  const entries = await fs.readdir(path.join(root, ".tent"));
-  for (const absent of ["Duplicate", "Missing parent", "Escape", "Invalid type", "Missing type"])
-    assert.equal(entries.includes(absent), false, absent);
+  assert.equal((await read(".tent/Parent/Existing/Existing.md")).data.id, "node-exist0");
+  assert.deepEqual((await fs.readdir(path.join(root, ".tent/Parent"))).sort(), [
+    "Existing",
+    "Parent.md",
+  ]);
+  assert.equal((await fs.readdir(path.join(root, ".tent"))).includes("Second top"), false);
 });
 
 test("all three Node types use the same explicit material creation path", async (t) => {
-  const { cli, read } = await fixture(t);
+  const { root, cli, read } = await fixture(t);
+  await fs.mkdir(path.join(root, "src"));
   for (const type of ["goal", "prompt", "output"]) {
     const created = (
-      await cli("create", [type, "--type", type, "--source", "./src/", "--body", "Facts"])
+      await cli("create", [
+        type,
+        "--type",
+        type,
+        "--parent",
+        "node-parent",
+        "--file",
+        "src/",
+        "--body",
+        "Facts",
+      ])
     ).node;
     const saved = await read(created.path);
     assert.equal(saved.data.type, type);
-    assert.deepEqual(saved.data.sources, [{ resource: "../../src/" }]);
+    assert.deepEqual(saved.data.files, ["src/"]);
     assert.equal(saved.body, "Facts");
   }
-});
-
-test("rename, move, archive and delete preserve native document edits and retain history", async (t) => {
-  const { root, cli, read } = await fixture(t);
-  const created = (
-    await cli("create", [
-      "Child",
-      "--parent",
-      "node-parent",
-      "--type",
-      "prompt",
-      "--body",
-      "Original",
-    ])
-  ).node;
-  const filename = path.join(root, created.path);
-  await fs.writeFile(
-    filename,
-    (await fs.readFile(filename, "utf8")).replace("Original", "Native update"),
-  );
-  const renamed = await cli("rename", [created.nodeId, "Renamed"]);
-  assert.equal(renamed.path, ".tent/Parent/Renamed/Renamed.md");
-  assert.equal((await read(renamed.path)).body, "Native update");
-  await cli("move", [created.nodeId, "--parent", "root"]);
-  const moved = ".tent/Renamed/Renamed.md";
-  assert.equal((await read(moved)).body, "Native update");
-  await cli("archive", [created.nodeId]);
-  assert.equal((await read(moved)).data.status, "deprecated");
-  const history = await cli("history", [created.nodeId, "--limit", "1"]);
-  assert.equal(history.items.length, 1);
-  assert.equal(history.page.next, 1);
-  assert.equal(
-    (await cli("history", [created.nodeId, "--limit", "1", "--start", String(history.page.next)]))
-      .items.length,
-    1,
-  );
-  await cli("delete", [created.nodeId]);
-  await assert.rejects(fs.stat(path.join(root, ".tent/Renamed")), { code: "ENOENT" });
 });
 
 test("removed Node commands and creation flags reject without capturing or rewriting native edits", async (t) => {
   const { root, tent, cli } = await fixture(t);
   const created = (
-    await cli("create", ["Kept", "--id", "node-kept", "--type", "prompt", "--body", "Before"])
+    await cli("create", [
+      "Kept",
+      "--id",
+      "node-kept00",
+      "--type",
+      "prompt",
+      "--parent",
+      "node-parent",
+      "--body",
+      "Before",
+    ])
   ).node;
   const filename = path.join(root, created.path);
   await fs.writeFile(
@@ -172,20 +164,29 @@ test("removed Node commands and creation flags reject without capturing or rewri
       "write-section",
       "type",
       "diff",
-    ].map((command): [string, string[]] => [command, ["node-kept"]]),
-    ...["--sources-json", "--card", "--role"].map((flag): [string, string[]] => [
+    ].map((command): [string, string[]] => [command, ["node-kept00"]]),
+    ...[
+      "--description",
+      "--resource",
+      "--source",
+      "--sources-json",
+      "--tags",
+      "--card",
+      "--role",
+    ].map((flag): [string, string[]] => [
       "create",
-      ["Rejected", "--type", "output", flag, "{}"],
+      ["Rejected", "--type", "output", "--parent", "node-parent", flag, "{}"],
     ]),
   ];
   for (const [command, args] of calls) {
     const result = await runNodeCommand(command, args, { workspace: root });
     assert.equal(result.exitCode, 1, command);
     assert.equal(result.stdout, "", command);
+    assert.match(result.stderr, command === "create" ? /Unknown option/ : /Unknown command/);
     assert.equal(await fs.readFile(filename, "utf8"), before, command);
     assert.equal(await tent.history.currentCommit(), head, command);
   }
-  await assert.rejects(fs.stat(path.join(root, ".tent/Rejected")), { code: "ENOENT" });
+  await assert.rejects(fs.stat(path.join(root, ".tent/Parent/Rejected")), { code: "ENOENT" });
   assert.doesNotMatch(
     nodeHelpText(),
     /tent node (?:get|list|write|append|search|tags|link-output)\b/,
@@ -195,15 +196,25 @@ test("removed Node commands and creation flags reject without capturing or rewri
 test("history --version prints exact complete bytes after moves and deletion and rejects missing paths", async (t) => {
   const { root, tent, cli } = await fixture(t);
   const body = "A full retained paragraph.\r\n".repeat(6000) + "trailing spaces  \r\n\r\n";
-  const created = (await cli("create", ["Historical", "--type", "output", "--body", body])).node;
+  const created = (
+    await cli("create", [
+      "Historical",
+      "--type",
+      "output",
+      "--parent",
+      "node-parent",
+      "--body",
+      body,
+    ])
+  ).node;
   const raw = await fs.readFile(path.join(root, created.path), "utf8");
   const listing = await cli("history", [created.nodeId]);
   const original = listing.items.find(
     (item: { operation: string }) => item.operation === "node.create",
   ).changes[0].after;
   const selector = JSON.stringify(original);
-  await cli("rename", [created.nodeId, "Moved"]);
-  await cli("move", [created.nodeId, "--parent", "node-parent"]);
+  const moved = path.join(root, ".tent/Parent/Renamed");
+  await fs.rename(path.dirname(path.join(root, created.path)), moved);
   const result = await runNodeCommand("history", [created.nodeId, "--version", selector], {
     workspace: root,
   });
@@ -211,9 +222,9 @@ test("history --version prints exact complete bytes after moves and deletion and
   assert.equal(result.stdout, raw);
   const json = await cli("history", [created.nodeId, "--version", selector]);
   assert.equal(json.text, raw);
-  await cli("delete", [created.nodeId]);
+  await fs.unlink(path.join(moved, "Historical.md"));
   const deleted = (await cli("history", [created.nodeId])).items.find(
-    (item: { operation: string }) => item.operation === "node.delete",
+    (item: { changes: { after?: unknown }[] }) => item.changes.every((change) => !change.after),
   ).commit;
   const missing = await runNodeCommand(
     "history",
@@ -243,10 +254,30 @@ test("history --version prints exact complete bytes after moves and deletion and
 
 test("history --version reads an unchanged Node in another event and verifies its identity", async (t) => {
   const { root, cli } = await fixture(t);
-  const created = (await cli("create", ["Original", "--type", "prompt", "--body", "Facts"])).node;
+  const created = (
+    await cli("create", [
+      "Original",
+      "--type",
+      "prompt",
+      "--parent",
+      "node-parent",
+      "--body",
+      "Facts",
+    ])
+  ).node;
   const original = (await cli("history", [created.nodeId])).items[0].changes[0].after;
   const raw = await fs.readFile(path.join(root, created.path), "utf8");
-  const other = (await cli("create", ["Other", "--type", "goal", "--body", "Other facts"])).node;
+  const other = (
+    await cli("create", [
+      "Other",
+      "--type",
+      "goal",
+      "--parent",
+      "node-parent",
+      "--body",
+      "Other facts",
+    ])
+  ).node;
   const otherVersion = (await cli("history", [other.nodeId])).items[0].changes[0].after;
   assert.equal(
     (
@@ -273,10 +304,20 @@ test("history --version reads an unchanged Node in another event and verifies it
 
 test("history --version returns exact bytes, retired fields included", async (t) => {
   const { tent, cli } = await fixture(t);
-  const created = (await cli("create", ["Old", "--id", "node-old", "--type", "prompt"])).node;
+  const created = (
+    await cli("create", [
+      "Old",
+      "--id",
+      "node-old000",
+      "--type",
+      "prompt",
+      "--parent",
+      "node-parent",
+    ])
+  ).node;
   const historical =
-    "---\r\nid: node-old\r\ntype: custom\r\ncustom: true\r\n---\r\nHistorical bytes  \r\n\r\n";
-  const saved = await tent.history.captureUnlocked([{ path: "Old/Old.md", raw: historical }], {
+    "---\r\nid: node-old000\r\ntype: custom\r\ncustom: true\r\n---\r\nHistorical bytes  \r\n\r\n";
+  const saved = await tent.history.capture([{ path: "Parent/Old/Old.md", raw: historical }], {
     operation: "test.old-document",
   });
   assert.equal(

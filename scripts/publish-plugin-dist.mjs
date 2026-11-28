@@ -12,7 +12,6 @@ const catalogues = {
   "claude-code": ".claude-plugin/marketplace.json",
 };
 
-/** Publish only the distribution as one root commit, without changing the source checkout or index. */
 export async function publishPluginDistribution(distribution, remote) {
   const output = path.resolve(distribution),
     relative = path.relative(root, output);
@@ -27,6 +26,7 @@ export async function publishPluginDistribution(distribution, remote) {
     if (version !== undefined && version !== pkg.version)
       throw new Error("Host package versions differ");
     version = pkg.version;
+    if (host === "dsh") continue;
     const catalogue = JSON.parse(await fs.readFile(path.join(output, catalogues[host]), "utf8"));
     const source = catalogue.plugins?.[0]?.source;
     if (

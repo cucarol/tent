@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// Tent CLI parses commands; document semantics and locking belong to Core.
 
 import * as path from "node:path";
 import * as fs from "node:fs/promises";
@@ -9,9 +8,24 @@ import { parseArgs } from "node:util";
 import { workspaceRootFromSystemRoot } from "../core/base/paths.js";
 import { readBuildIdentity, formatBuildIdentity } from "./build-identity.js";
 import { cliErrorText, unknownCommandError } from "./error-text.js";
+import { CommandDiagnostic } from "../core/base/validation-message.js";
+
+const initUsage = "Usage: tent init [<path>]";
+const initHelp = `${initUsage}
+
+Creates an empty graph in <path>/.tent with its own history, and starts a Git repository there when the folder is in none.`;
 
 export function isInWorkspaceSystemRoot(systemRoot: string): boolean {
   return workspaceRootFromSystemRoot(systemRoot) !== undefined;
+}
+
+export async function loadViewRuntime() {
+  const [{ findTentSystemRoot }, { workspaceRootInCheckout }, { serveView }] = await Promise.all([
+    import("../core/workspace/status.js"),
+    import("./workspace-path.js"),
+    import("./view-server.js"),
+  ]);
+  return { findTentSystemRoot, workspaceRootInCheckout, serveView };
 }
 
 async function main() {
@@ -45,85 +59,53 @@ async function main() {
     return;
   }
 
-  if (
-    ["node", "role", "card", "workspace"].includes(cmd) &&
-    (!args[0] || ["help", "--help", "-h"].includes(args[0]))
-  ) {
-    const help =
-      cmd === "node"
-        ? (await import("./node-commands.js")).nodeHelpText()
-        : cmd === "role"
-          ? (await import("./role-commands.js")).roleHelpText()
-          : cmd === "card"
-            ? (await import("./card-commands.js")).cardHelpText()
-            : (await import("./workspace-commands.js")).workspaceHelpText;
-    console.log(help);
+  if (cmd === "node" && (!args[0] || ["help", "--help", "-h"].includes(args[0]))) {
+    console.log((await import("./node-commands.js")).nodeHelpText());
     return;
   }
 
-  // Commands that do not require an existing system root
   if (cmd === "hook") {
     const { runHookCommand } = await import("./hook.js");
+    const { writeHookOutput } = await import("./stdout.js");
     const [sub, ...rest] = args;
-    const result = await runHookCommand(sub ?? "help", rest, { packageRoot: packageRoot() });
+    const result = await runHookCommand(sub ?? "help", rest, {
+      packageRoot: packageRoot(),
+      emit: writeHookOutput,
+    });
     process.stdout.write(result.stdout);
     if (result.stderr) process.stderr.write(result.stderr);
     process.exitCode = result.exitCode;
     return;
   }
-  if (cmd === "new") {
+  if (cmd === "init") {
     const { positionals, values } = parseArgs({
       args,
       allowPositionals: true,
       options: { help: { type: "boolean", short: "h" }, workspace: { type: "string" } },
     });
     if (values.help) {
-      console.log(
-        "Usage: tent new <workspace-path> | tent new --workspace <workspace-path>\nCreate an empty .tent and independent local SQLite history.",
-      );
+      console.log(initHelp);
       return;
     }
-    const target = values.workspace ?? positionals[0];
-    if (positionals.length > 1 || !target)
-      return fail("Usage: tent new <workspace-path> | tent new --workspace <workspace-path>");
+    const target = values.workspace ?? positionals[0] ?? process.cwd();
+    if (positionals.length > 1 || !target) return fail(initUsage);
     if (
       positionals[0] !== undefined &&
       values.workspace !== undefined &&
       path.relative(path.resolve(positionals[0]), path.resolve(values.workspace)) !== ""
     )
       return fail("The workspace path and --workspace must name the same directory.");
-    await newTent(target);
+    await initTent(target);
     return;
   }
-  if (cmd === "card") {
-    const { runCardCommand } = await import("./card-commands.js");
-    const [sub, ...rest] = args;
-    const result = await runCardCommand(sub, rest);
-    if (result.stdout) process.stdout.write(result.stdout);
-    if (result.stderr) process.stderr.write(result.stderr);
-    if (result.exitCode !== 0) process.exitCode = result.exitCode;
-    return;
-  }
-  if (cmd === "workspace") {
+  if (cmd === "check" || cmd === "scan" || cmd === "export") {
     const { runWorkspaceCommand } = await import("./workspace-commands.js");
-    const [sub, ...rest] = args;
-    const result = await runWorkspaceCommand(sub ?? "help", rest);
+    const result = await runWorkspaceCommand(cmd, args);
     if (result.stdout) process.stdout.write(result.stdout);
     if (result.stderr) process.stderr.write(result.stderr);
     if (result.exitCode !== 0) process.exitCode = result.exitCode;
     return;
   }
-  // Persistent Role context; selection is explicit.
-  if (cmd === "role") {
-    const { runRoleCommand } = await import("./role-commands.js");
-    const [sub, ...rest] = args;
-    const result = await runRoleCommand(sub, rest);
-    if (result.stdout) process.stdout.write(result.stdout);
-    if (result.stderr) process.stderr.write(result.stderr);
-    if (result.exitCode !== 0) process.exitCode = result.exitCode;
-    return;
-  }
-
   if (cmd === "load") {
     const { runLoadCommand } = await import("./load-command.js");
     const result = await runLoadCommand(args);
@@ -133,7 +115,20 @@ async function main() {
     return;
   }
 
-  // Direct Core Node reads and mutations.
+  if (cmd === "view") {
+    await (await import("./view-command.js")).runViewCommand(args, packageRoot());
+    return;
+  }
+
+  if (cmd === "explain") {
+    const { runExplainCommand } = await import("./explain-command.js");
+    const result = await runExplainCommand(args);
+    if (result.stdout) process.stdout.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
+    if (result.exitCode !== 0) process.exitCode = result.exitCode;
+    return;
+  }
+
   if (cmd === "node") {
     const { runNodeCommand } = await import("./node-commands.js");
     const [sub, ...rest] = args;
@@ -147,12 +142,14 @@ async function main() {
   return fail(
     cliErrorText(
       unknownCommandError("tent", cmd, [
-        "new",
+        "init",
+        "scan",
         "load",
+        "check",
+        "explain",
+        "view",
+        "export",
         "node",
-        "card",
-        "role",
-        "workspace",
         "hook",
       ]),
       "tent",
@@ -174,58 +171,57 @@ function packageRoot(): string {
 }
 
 function helpText(): string {
-  return `Tent keeps the context of your project's agent sessions as a graph in .tent/.
+  return `Tent keeps a project's context as a graph in .tent/: the results the user wants, the inputs given to the work on them, and what that work has produced.
 
 Run it inside a Workspace, or name one with --workspace <path>.
 
-Start
-  tent new <path>                    Create an empty Tent in <path>/.tent with its own SQLite history; --workspace <path> also selects the new root.
+Set up
+  tent init [<path>]                 Create an empty graph in <path>/.tent; the current folder when no path is given.
+  tent scan [--draft <file>]         Draft a map of the project's parts with --draft; otherwise report what the map misses.
 
 Read and record
-  tent load <path>...                Nodes for these files: those covering them, then the prompts above, nearest first.
-  tent node history                  Saved Node versions.
-  tent node create|rename|move|archive|delete
-                                     Record facts and keep them current.
-  tent workspace check               Broken links and missing materials.
+  tent load <path>...                The Nodes covering these files, then each goal above them and its prompts.
+  tent load <node-id>                The Node, what is under it, and the goals and prompts above it.
+  tent node create <name> --type goal|prompt|output
+                                     Add a Node.
+  tent node history <node-id>        A Node's earlier versions.
+  tent check                         Nodes that are not valid, and ids and files a Node names that are gone.
+  tent explain <turn-id> --message -
+                                     Tell the user what a turn did, when they ask.
 
-Hand off work
-  tent card create|take|return|watch Send work to a Role and collect the result.
-  tent card list --role <role-id>    The work a Role holds.
-  tent role create|delete            Standing briefs for kinds of sessions; they receive Cards.
+Show
+  tent view [--no-open]              Show the graph to the user in a browser.
+  tent view --output <new-file>  Write the page with the graph as it stands into one HTML file
+  tent export --output <directory>   Copy the graph and its history to a new directory.
 
 More
-  tent workspace scan|export
-  tent hook stop --host codex|claude-code
-                                     Called by the host's hooks, not by hand.
-  tent <node|card|role|workspace> --help
-                                     Every command and option in that group.
-  tent --version                     Version, commit and build time; tent version --json adds the runtime path.
-`;
+  tent hook start|stop --host codex|claude-code
+                                     Run by the host's hooks, not by hand.
+  tent <command> --help              Every option of that command.
+  tent --version                     Version, commit and build time; tent version --json adds the runtime path.`;
 }
 
-/**
- * 建一顶新帐：in-workspace 布局 `<target>/.tent/`。
- * `target` is the workspace root. Existing project files remain untouched.
- */
-async function newTent(target: string): Promise<void> {
+async function initTent(target: string): Promise<void> {
   const { initializeTentWorkspace } = await import("../fs/workspace-init.js");
-  const workspaceRoot = path.resolve(target);
-  if (await fs.lstat(path.join(workspaceRoot, ".tent")).catch(() => null))
-    return fail(`Target is already a Tent: ${workspaceRoot}`);
-
+  const requestedRoot = path.resolve(target);
   const { initializeProjectGit } = await import("../fs/project-git.js");
-  if (await initializeProjectGit(workspaceRoot))
-    console.log(`Initialized a Git repository in ${workspaceRoot}`);
+  if (await initializeProjectGit(requestedRoot))
+    console.log(`Initialized a Git repository in ${requestedRoot}`);
+  const { repositoryCommand } = await import("../fs/repository-command.js");
+  const { mainWorkspaceDirectory } = await import("../core/workspace/root-discovery.js");
+  const checkoutRoot = (
+    await repositoryCommand(requestedRoot, ["rev-parse", "--show-toplevel"])
+  ).trim();
+  const workspaceRoot = await mainWorkspaceDirectory(requestedRoot, checkoutRoot);
+  if (await fs.lstat(path.join(workspaceRoot, ".tent")).catch(() => null))
+    throw new CommandDiagnostic(
+      `${workspaceRoot} already has a .tent/.`,
+      "use it as it is; tent load <file> reads it",
+    );
   await initializeTentWorkspace(workspaceRoot);
-
-  console.log(
-    `✓ Created Tent: ${path.join(workspaceRoot, ".tent")}\n` +
-      `In-workspace layout: collaboration facts live under <workspace>/.tent/.\n` +
-      `Independent SQLite history is initialized in .tent/.git/history.sqlite. The Node tree starts empty.`,
-  );
+  console.log(`Created Tent: ${path.join(workspaceRoot, ".tent")}`);
 }
 
-// Only auto-run when this file is the process entry (not when imported by tests).
 // Resolve through realpath so Windows junctions / global-style symlink entries still match.
 // Async IIFE (not top-level await): esbuild CLI target is es2021.
 const entry = process.argv[1] ? path.resolve(process.argv[1]) : "";
@@ -243,6 +239,8 @@ void (async () => {
   if (!isDirectEntry) return;
   await main();
 })().catch((e) => {
-  console.error(e instanceof Error ? e.message : e);
+  console.error(
+    e instanceof CommandDiagnostic ? cliErrorText(e, "tent") : e instanceof Error ? e.message : e,
+  );
   process.exit(1);
 });

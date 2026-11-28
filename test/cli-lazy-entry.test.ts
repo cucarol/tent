@@ -39,15 +39,12 @@ async function guardedEntry(t: TestContext, pattern: string) {
 test("version, top-level help and unknown commands do not initialize document or command modules", async (t) => {
   const guarded = await guardedEntry(
     t,
-    String.raw`/src/(?:fs/|core/(?:graph|store|write|read|check)/|cli/(?:node-commands|card-commands|role-commands|workspace-commands|hook)\.)`,
+    String.raw`/src/(?:fs/|core/(?:graph|store|write|read|check)/|cli/(?:node-commands|workspace-commands|hook)\.)`,
   );
   const launch = (args: string[]) => guarded([path.resolve("src/cli/tent.ts"), ...args]);
   const version = await launch(["version", "--json"]);
   assert.match(JSON.parse(version.stdout).version, /^\d+\.\d+\.\d+/);
-  assert.match(
-    (await launch(["--help"])).stdout,
-    /^Tent keeps the context of your project's agent sessions/,
-  );
+  assert.match((await launch(["--help"])).stdout, /^Tent keeps a project's context as a graph/);
   await assert.rejects(launch(["not-a-command"]), (error: unknown) => {
     const result = error as { stderr?: string };
     assert.match(result.stderr ?? "", /Unknown command: tent not-a-command/);

@@ -6,9 +6,9 @@ import { SqliteDocumentHistory } from "../../src/fs/sqlite-history.js";
 
 const [workspace, cut] = process.argv.slice(2) as [string, string];
 const filename = path.join(workspace, "draft.json");
-async function checkpoint(point: string) {
+async function checkpoint(point: string, writePath?: string) {
   if (cut !== point) return;
-  process.send?.({ point, pid: process.pid });
+  process.send?.({ point, pid: process.pid, writePath });
   await new Promise<void>(() => setInterval(() => {}, 1000));
 }
 if (cut === "ids-checkpointed") {
@@ -19,16 +19,35 @@ if (cut === "ids-checkpointed") {
   };
   syncBuiltinESMExports();
 }
+if (cut === "partial-file") {
+  const open = fs.open;
+  fs.open = async (...args) => {
+    const handle = await open(...args);
+    const writePath = String(args[0]);
+    if (args[1] === "wx" && path.dirname(writePath) === path.join(workspace, ".tent", "Parent")) {
+      const write = handle.writeFile.bind(handle);
+      handle.writeFile = async (data) => {
+        if (typeof data !== "string") throw new Error("Expected a Node document");
+        const bytes = Buffer.from(data);
+        await write(bytes.subarray(0, Math.floor(bytes.length / 2)));
+        await handle.sync();
+        await checkpoint(cut, writePath);
+      };
+    }
+    return handle;
+  };
+  syncBuiltinESMExports();
+}
 if (cut === "node-written") {
-  const write = NodeFs.prototype.writeFile;
-  NodeFs.prototype.writeFile = async function (file, raw) {
+  const write = NodeFs.prototype.createFile;
+  NodeFs.prototype.createFile = async function (file, raw) {
     await write.call(this, file, raw);
     if (file === "Parent/Parent.md") await checkpoint(cut);
   };
 }
 if (cut === "captured") {
-  const capture = SqliteDocumentHistory.prototype.captureUnlocked;
-  SqliteDocumentHistory.prototype.captureUnlocked = async function (...args) {
+  const capture = SqliteDocumentHistory.prototype.capture;
+  SqliteDocumentHistory.prototype.capture = async function (...args) {
     const result = await capture.apply(this, args);
     if (args[1]?.operation === "node.write-many") await checkpoint(cut);
     return result;

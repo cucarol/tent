@@ -9,7 +9,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { observeStopChanges } from "../src/fs/stop-snapshot.js";
 
 const execute = promisify(execFile);
-const scratch = fileURLToPath(new URL("../.scratch/converge-stop1103/snapshot/", import.meta.url));
+const scratch = fileURLToPath(new URL("../.scratch/stop-snapshot/", import.meta.url));
 async function git(root: string, ...args: string[]) {
   return (
     await execute("git", ["-C", root, ...args], {

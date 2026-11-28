@@ -4,8 +4,8 @@ import { workspaceDraftReportPath } from "../core/check/workspace-draft.js";
 import type { NodeDraftStore } from "../core/write/node-write-draft.js";
 import type { NodeWriteBatchInput } from "../core/write/node-write-batch.js";
 import { durableReplace } from "./durable-file.js";
+import { CommandDiagnostic } from "../core/base/validation-message.js";
 
-/** The draft shrinks as its entries are saved; the last one removes it and its report. */
 export async function openNodeDraft(
   filename: string,
   systemRoot: string,
@@ -20,9 +20,16 @@ export async function openNodeDraft(
     !relative ||
     (!relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative))
   )
-    throw new Error("Draft must be outside .tent");
+    throw new CommandDiagnostic(
+      "A draft cannot be inside .tent/.",
+      "name a file elsewhere, such as tent-draft.json",
+    );
   const raw = await fs.readFile(filename, "utf8").catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") throw new Error(`Draft file not found: ${filename}`);
+    if (error.code === "ENOENT")
+      throw new CommandDiagnostic(`No draft at ${filename}.`, {
+        args: ["tent", "scan", "--draft", filename],
+        inWorkspace: true,
+      });
     throw error;
   });
   return {

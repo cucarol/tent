@@ -10,7 +10,7 @@ import { deserialize } from "node:v8";
 import { test, type TestContext } from "node:test";
 import { extractOutLinksDetailed, rewriteMarkdownDestinations } from "../src/core/base/links.js";
 import { withMarkdownSyntaxCache } from "../src/core/base/markdown-syntax.js";
-import { testScratchRoot } from "./scratch.js";
+import { initializeFixtureRepository, testScratchRoot } from "./scratch.js";
 import { runWorkspaceCommand } from "../src/cli/workspace-commands.js";
 import { scaffoldInWorkspace } from "./scaffold.js";
 import { serializeFrontmatter } from "../src/core/base/frontmatter.js";
@@ -158,8 +158,7 @@ async function fixture(t: TestContext) {
   t.after(() =>
     removeTestFixture(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }),
   );
-  await fs.mkdir(path.join(root, ".git"));
-  return { root, file: path.join(root, ".git", "tent-material-cache", "markdown-syntax.bin") };
+  return { root, file: path.join(root, "temp", "tent-material-cache", "markdown-syntax.bin") };
 }
 
 test("parallel syntax scopes are isolated", async () => {
@@ -179,24 +178,23 @@ test("parallel syntax scopes are isolated", async () => {
 
 test("CLI check installs syntax reuse around the outer document read scope", async (t) => {
   const { root } = await fixture(t);
+  initializeFixtureRepository(root);
   await scaffoldInWorkspace(root, {
     name: "Syntax",
-    nodes: [
-      { id: "node-abcdef", name: "Fact", type: "prompt", body: "[ref](https://example.com)" },
-    ],
+    nodes: [{ id: "node-abcdef", name: "Fact", type: "goal", body: "[ref](node-abcdef)" }],
   });
   const system = path.join(root, ".tent");
   await fs.mkdir(path.join(root, "src"));
   await fs.writeFile(
     path.join(system, "Fact", "Fact.md"),
     serializeFrontmatter(
-      { id: "node-abcdef", type: "goal", resource: "../../src/" },
-      "[ref](https://example.com)\n",
+      { id: "node-abcdef", type: "goal", files: ["src/"] },
+      "[ref](node-abcdef)\n",
     ),
   );
   await initializeFixtureHistory(system);
   await captureFixtureDocuments(system);
-  const file = path.join(system, ".git", "tent-material-cache", "markdown-syntax.bin");
+  const file = path.join(system, "temp", "tent-material-cache", "markdown-syntax.bin");
   const check = async () => {
     const result = await runWorkspaceCommand("check", ["--json"], { workspace: root });
     assert.equal(result.exitCode, 0, result.stderr);

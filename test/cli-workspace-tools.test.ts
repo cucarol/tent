@@ -1,15 +1,10 @@
-import { captureFixtureDocuments } from "./scratch.js";
 import { openTestFs, removeTestFixture } from "./node-fs.js";
-import { initializeFixtureHistory } from "./scratch.js";
-import { testScratchRoot } from "./scratch.js";
-import { parseFrontmatter } from "../src/core/base/frontmatter.js";
+import { initializeFixtureRepository, testScratchRoot } from "./scratch.js";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
-import { runCardCommand } from "../src/cli/card-commands.js";
 import { nodeHelpText, runNodeCommand } from "../src/cli/node-commands.js";
-import { runRoleCommand } from "../src/cli/role-commands.js";
 import { scaffoldInWorkspace } from "./scaffold.js";
 
 test("Node help is offline and does not parse or read requested content", async () => {
@@ -20,7 +15,7 @@ test("Node help is offline and does not parse or read requested content", async 
     ["help", []],
     ["--help", []],
     ["-h", []],
-    ["create", ["-h", "--source", "unfinished"]],
+    ["create", ["-h", "--file", "missing.md#Heading"]],
     ["history", ["--help"]],
   ] as Array<[string, string[]]>) {
     const result = await runNodeCommand(sub, args, globals);
@@ -44,16 +39,17 @@ test("CLI validation errors name the command, argument and field instead of issu
     }),
   );
   const workspace = path.join(root, "workspace");
+  initializeFixtureRepository(workspace);
   await scaffoldInWorkspace(workspace, { name: "Validation" });
   const globals = { workspace };
-  const validItem = { op: "create", ref: "ok", name: "Valid", type: "prompt" };
+  const validItem = { ref: "ok", name: "Valid", type: "goal", body: "Purpose" };
   for (const [item, field, message] of [
-    [{ op: "create", name: "Missing ref", type: "prompt" }, "ref", "ref is required"],
-    [{ op: "create", ref: "bad", type: "prompt" }, "name", "name is required"],
-    [{ op: "create", ref: "bad", name: "Missing type" }, "type", "type is required"],
-    [{ op: "create", ref: 12, name: "Wrong type", type: "prompt" }, "ref", "expected string"],
-    [{ op: "update" }, "op", "op must be create"],
-    [{ name: "Missing op" }, "op", "op must be create"],
+    [{ name: "Missing ref", type: "prompt" }, "ref", "ref is required"],
+    [{ ref: "bad", type: "prompt" }, "name", "name is required"],
+    [{ ref: "bad", name: "Missing type" }, "type", "type is required"],
+    [{ ref: 12, name: "Wrong type", type: "prompt" }, "ref", "expected string"],
+    [{ ...validItem, ref: "bad", body: 12 }, "body", "expected string"],
+    [{ ...validItem, ref: "bad", files: "input.md" }, "files", "files is a list of paths"],
   ] as const) {
     await writeFile(
       path.join(workspace, "invalid.json"),
@@ -65,88 +61,6 @@ test("CLI validation errors name the command, argument and field instead of issu
     assert.ok(rejected.stderr.startsWith(`tent node create: items[1].${field}: `), rejected.stderr);
     assert.ok(rejected.stderr.includes(message), rejected.stderr);
     assert.equal(await openTestFs(path.join(workspace, ".tent")).exists("Valid"), false);
-  }
-});
-
-test("CLI creates material Nodes and Cards whose sources are plain addresses", async () => {
-  const scratch = path.resolve(testScratchRoot());
-  await mkdir(scratch, { recursive: true });
-  const root = await mkdtemp(path.join(scratch, "cli-workspace-tools-"));
-  try {
-    const workspace = path.join(root, "workspace");
-    await scaffoldInWorkspace(workspace, {
-      name: "CLI tools",
-      nodes: [
-        {
-          id: "node-fact",
-          name: "Fact",
-          type: "prompt",
-          body: "Original fact",
-        },
-      ],
-    });
-    await initializeFixtureHistory(path.join(workspace, ".tent"));
-    await captureFixtureDocuments(path.join(workspace, ".tent"));
-    const globals = { workspace, json: true };
-    const result = (value: { exitCode: number; stdout: string; stderr: string }) => {
-      assert.equal(value.exitCode, 0, value.stderr);
-      return JSON.parse(value.stdout);
-    };
-    const note = result(
-      await runNodeCommand(
-        "create",
-        [
-          "CLI Note",
-          "--type",
-          "prompt",
-          "--body",
-          "Independent Markdown",
-          "--source",
-          "/refs/example.pdf",
-          "--source",
-          "/refs/example.pdf",
-        ],
-        globals,
-      ),
-    ).node;
-    const saved = parseFrontmatter(await readFile(path.join(workspace, note.path), "utf8"));
-    assert.equal(saved.body, "Independent Markdown");
-    assert.deepEqual(saved.data.sources, [
-      { resource: "../../refs/example.pdf" },
-      { resource: "../../refs/example.pdf" },
-    ]);
-    const invalidRefs = await runNodeCommand(
-      "create",
-      ["Invalid refs", "--type", "prompt", "--source", ""],
-      globals,
-    );
-    assert.equal(invalidRefs.exitCode, 1);
-    assert.equal(await openTestFs(path.join(workspace, ".tent")).exists("Invalid refs"), false);
-    await initializeFixtureHistory(path.join(workspace, ".tent"));
-    const { roleId } = result(await runRoleCommand("create", ["--title", "Reviewer"], globals));
-    const input = result(
-      await runCardCommand(
-        "create",
-        ["--target", roleId, "--source", ".tent/Fact/Fact.md", "--source", "./refs/example.pdf"],
-        globals,
-      ),
-    );
-    const savedInput = parseFrontmatter(
-      await readFile(path.join(workspace, ".tent/cards", `${input.cardId}.md`), "utf8"),
-    ).data;
-    assert.deepEqual(savedInput.sources, [
-      { resource: "../Fact/Fact.md" },
-      { resource: "../../refs/example.pdf" },
-    ]);
-    const invalid = await runCardCommand("create", ["--target", roleId, "--source", ""], globals);
-    assert.equal(invalid.exitCode, 1);
-  } finally {
-    await removeTestFixture(root, {
-      recursive: true,
-      force: true,
-      maxRetries: 8,
-      retryDelay: 200,
-    });
   }
 });
 

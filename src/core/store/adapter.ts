@@ -1,35 +1,17 @@
-// Core 通过文件系统接口读写；CLI 使用 NodeFs，测试可以使用内存实现。
-
 import type { DocumentHistory } from "./history-port.js";
-import type { CaptureMetadata } from "./history-port.js";
 
 /** Prefix and decoded-text blob fingerprint from one current document observation. */
 export type DocumentHeaderObservation = { content: string; fingerprint: string };
-export type ObservationOptions = {
-  /** Valid Node document paths already checked by this read-only inspection. */
-  nodePaths?: ReadonlySet<string>;
-};
-
 export interface FsAdapter {
   /** Available for adapters rooted at a Workspace's .tent directory. */
   readonly workspaceRoot?: string;
   /** Native edits rejected at this command boundary; never persisted or used as a cache. */
   invalidNodeEdits?: ReadonlyMap<string, string>;
-  /** External edits preserved while settling an interrupted file transaction. */
-  readonly recoveryConflicts?: readonly string[];
-  prepareFileTransaction(
-    writes: readonly { path: string; before: string | null; after: string | null }[],
-    directories: readonly string[],
-  ): Promise<void>;
   /** Check an explicit address without reading a directory's members. */
-  observeMaterial(resource: string, documentPath: string): Promise<void>;
+  observeMaterial(address: string, workspaceRoot?: string): Promise<void>;
   /** Share one Workspace observation among the materials of a single inspection. */
-  observationScope<T>(action: () => Promise<T>, options?: ObservationOptions): Promise<T>;
-  /** Local text for explicit-write advice; never fetch remote materials. */
-  readMaterialText(resource: string, documentPath: string): Promise<string | undefined>;
+  observationScope<T>(action: () => Promise<T>): Promise<T>;
   readonly history: DocumentHistory;
-  /** Track selected identity-document writes inside the existing mutation lock. */
-  withDocumentHistory<T>(action: () => Promise<T>, metadata?: CaptureMetadata): Promise<T>;
   /** 列出 dir 下的直接子项(相对帐根的路径)。 */
   listDir(dir: string): Promise<{ name: string; isDir: boolean }[]>;
   readFile(path: string): Promise<string>;
@@ -38,36 +20,12 @@ export interface FsAdapter {
   /** Current Markdown prefix and full decoded-text SHA-256 blob fingerprint. */
   readFrontmatterWithFingerprint(path: string): Promise<DocumentHeaderObservation>;
   writeFile(path: string, content: string): Promise<void>;
+  createFile(path: string, content: string): Promise<void>;
   /**
    * Read raw bytes, including non-UTF-8 payloads.
    * Path traversal defenses must match readFile.
    */
   readBinary(path: string): Promise<Uint8Array>;
-  /**
-   * Write raw bytes. Prefer atomic temp+rename where the backend allows.
-   * Path traversal defenses must match writeFile.
-   */
-  writeBinary(path: string, data: Uint8Array): Promise<void>;
   exists(path: string): Promise<boolean>;
   mkdir(path: string): Promise<void>;
-  /** 移动/重命名(换爹或改名)。 */
-  move(from: string, to: string): Promise<void>;
-  remove(path: string): Promise<void>;
-  /** Remove only an empty directory; fail without deleting any contained entries. */
-  removeEmptyDir(path: string): Promise<void>;
-  /** 图谱唯一的跨进程写锁。 */
-  withLock<T>(action: () => Promise<T>): Promise<T>;
-}
-
-export interface Clock {
-  /** ISO 字符串。抽象出来便于测试与 resume。 */
-  now(): string;
-}
-
-export function withTentMutation<T>(
-  fs: FsAdapter,
-  action: () => Promise<T>,
-  metadata?: CaptureMetadata,
-): Promise<T> {
-  return fs.withLock(() => fs.withDocumentHistory(action, metadata));
 }

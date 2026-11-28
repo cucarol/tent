@@ -53,7 +53,7 @@ export async function captureFixtureDocuments(root: string): Promise<void> {
     const current = new Set(changes.map((c) => c.path));
     for (const file of await history.retainedPaths())
       if (!current.has(file)) changes.push({ path: file, raw: null });
-    await history.captureUnlocked(changes, { operation: "document.external-capture" });
+    await history.capture(changes, { operation: "document.external-capture" });
   } finally {
     await history.close();
   }
@@ -75,6 +75,24 @@ export async function initializeFixtureHistory(root: string): Promise<void> {
   }
   const workspace = path.basename(root) === ".tent" ? path.dirname(root) : root;
   initializeFixtureRepository(workspace);
+}
+
+/** Points Tent at the fake cross-agent in test/fixtures for this test, with its answers in env. */
+export function fakeCrossAgent(
+  t: import("node:test").TestContext,
+  env: Record<string, string> = {},
+): string {
+  const script = path.resolve("test/fixtures/fake-cross-agent.mjs");
+  const set = { TENT_CROSS_AGENT: script, ...env };
+  const previous = Object.fromEntries(Object.keys(set).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, set);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  return script;
 }
 
 /** Fixture initialization must never modify the checkout's shared Git exclude file. */

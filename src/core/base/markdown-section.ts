@@ -13,7 +13,6 @@ export class NodeSectionError extends Error {
 
 export type MarkdownSection = { start: number; end: number; depth: number; text: string };
 
-/** Select the heading and its descendants up to the next peer or ancestor heading. */
 export function selectSection(body: string, heading: string): MarkdownSection {
   const section = findSection(body, heading);
   if (!section)

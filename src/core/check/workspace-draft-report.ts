@@ -1,4 +1,3 @@
-import path from "node:path";
 import type { WorkspaceDraftSummary } from "./workspace-draft.js";
 
 export function workspaceDraftCounts(summary: WorkspaceDraftSummary) {
@@ -9,60 +8,33 @@ export function workspaceDraftCounts(summary: WorkspaceDraftSummary) {
     parts: summary.parts.length,
     trackedFiles: summary.trackedFiles,
     historyCommits: summary.historyCommits,
-    testedBy: summary.parts.reduce((n, part) => n + part.testedBy.length, 0),
-    coChanges: summary.parts.reduce((n, part) => n + part.coChanges.length, 0),
     guidanceFiles: summary.guidanceFiles.length,
     warnings: summary.warnings.length,
     issues: summary.issues.length,
     issuesByCode,
     inspectionErrors: summary.inspectionErrors.length,
-    importIssues: summary.importIssues.length,
-    unassignedImports: summary.unassignedImports.length,
-    importEdges: summary.imports.edges.length,
-    testImportEdges: summary.testImports.edges.length,
   };
 }
 
 type Indexed<T> = { index: number; value: T };
-type ImportEvidence = {
-  edges: Indexed<WorkspaceDraftSummary["imports"]["edges"][number]>[];
-  issues: Indexed<WorkspaceDraftSummary["imports"]["issues"][number]>[];
-};
 
-/** Indexes retain original order and distinguish repeated facts from cross-part copies. */
-export function serializeWorkspaceDraftReport(
+export function* workspaceDraftReportLines(
   summary: WorkspaceDraftSummary,
   locations: { draft: string; report: string },
-): string {
-  const {
-    parts,
-    history,
-    imports,
-    testImports,
-    issues,
-    inspectionErrors,
-    importIssues,
-    unassignedImports,
-    ...global
-  } = summary;
-  const { edges: importEdges, issues: sourceImportIssues, ...importMetadata } = imports;
-  const { edges: testEdges, issues: testImportIssues, ...testImportMetadata } = testImports;
+): IterableIterator<string> {
+  const { parts, history, issues, inspectionErrors, ...global } = summary;
   const rows = parts.map((part, index) => ({
     ref: `@${part.ref}`,
     index,
     part,
+    changesWith: [] as string[],
     history: [] as Indexed<WorkspaceDraftSummary["history"][number]>[],
-    imports: { edges: [], issues: [] } as ImportEvidence,
-    testImports: { edges: [], issues: [] } as ImportEvidence,
     issues: [] as Indexed<WorkspaceDraftSummary["issues"][number]>[],
     inspectionErrors: [] as Indexed<WorkspaceDraftSummary["inspectionErrors"][number]>[],
-    importIssues: [] as Indexed<WorkspaceDraftSummary["importIssues"][number]>[],
-    unassignedImports: [] as Indexed<WorkspaceDraftSummary["unassignedImports"][number]>[],
   }));
   const comparable = (value: string) =>
     process.platform === "win32" ? value.toLowerCase() : value;
   const files = new Map<string, Set<number>>();
-  const directories = new Map<string, Set<number>>();
   const add = (map: Map<string, Set<number>>, key: string, index: number) => {
     const owners = map.get(comparable(key)) ?? new Set<number>();
     owners.add(index);
@@ -71,13 +43,10 @@ export function serializeWorkspaceDraftReport(
   for (const [index, part] of parts.entries()) {
     for (const file of part.files) {
       add(files, file, index);
-      add(directories, path.posix.dirname(file), index);
     }
   }
   const byRef = new Map(parts.map((part, index) => [part.ref, index]));
-  const fileOwners = (file: string, directory = false) => [
-    ...((directory ? directories : files).get(comparable(file)) ?? []),
-  ];
+  const fileOwners = (file: string) => [...(files.get(comparable(file)) ?? [])];
   const refOwners = (ref: unknown) => {
     if (typeof ref !== "string") return [];
     const index = byRef.get(ref.startsWith("@") ? ref.slice(1) : ref);
@@ -97,29 +66,31 @@ export function serializeWorkspaceDraftReport(
       for (const owner of assigned) append(rows[owner]!, entry);
     });
   };
-  distribute(
-    history,
-    (commit) => commit.files.flatMap((file) => fileOwners(file)),
-    (row, entry) => row.history.push(entry),
-    (entry) => ({ history: true, ...entry }),
-  );
-  for (const [kind, edges, diagnostics] of [
-    ["imports", importEdges, sourceImportIssues],
-    ["testImports", testEdges, testImportIssues],
-  ] as const) {
-    distribute(
-      edges,
-      (edge) => [...fileOwners(edge.from), ...fileOwners(edge.to, edge.kind === "directory")],
-      (row, entry) => row[kind].edges.push(entry),
-      (entry) => ({ [kind]: "edges", ...entry }),
-    );
-    distribute(
-      diagnostics,
-      (issue) => fileOwners(issue.file),
-      (row, entry) => row[kind].issues.push(entry),
-      (entry) => ({ [kind]: "issues", ...entry }),
-    );
+  const related = rows.map(() => new Set<number>());
+  for (const [index, commit] of history.entries()) {
+    const byPart = new Map<number, string[]>();
+    const unassigned: string[] = [];
+    for (const file of commit.files) {
+      const owners = files.get(comparable(file));
+      if (!owners) {
+        unassigned.push(file);
+        continue;
+      }
+      for (const owner of owners) {
+        const paths = byPart.get(owner) ?? [];
+        paths.push(file);
+        byPart.set(owner, paths);
+      }
+    }
+    if (!byPart.size || unassigned.length)
+      unowned.push({ history: true, index, value: { ...commit, files: unassigned } });
+    for (const [owner, paths] of byPart) {
+      rows[owner]!.history.push({ index, value: { ...commit, files: paths } });
+      for (const other of byPart.keys()) if (other !== owner) related[owner]!.add(other);
+    }
   }
+  for (const row of rows)
+    row.changesWith = [...related[row.index]!].sort((a, b) => a - b).map((i) => rows[i]!.ref);
   distribute(
     issues,
     (issue) => [
@@ -139,32 +110,12 @@ export function serializeWorkspaceDraftReport(
     (row, entry) => row.inspectionErrors.push(entry),
     (entry) => ({ finding: "inspectionErrors", ...entry }),
   );
-  distribute(
-    importIssues,
-    (issue) => fileOwners(issue.file),
-    (row, entry) => row.importIssues.push(entry),
-    (entry) => ({ finding: "importIssues", ...entry }),
-  );
-  distribute(
-    unassignedImports,
-    (issue) => [...fileOwners(issue.from), ...fileOwners(issue.to, true)],
-    (row, entry) => row.unassignedImports.push(entry),
-    (entry) => ({ finding: "unassignedImports", ...entry }),
-  );
-  return (
-    [
-      {
-        snapshot: true,
-        ...locations,
-        counts: workspaceDraftCounts(summary),
-        ...global,
-        imports: importMetadata,
-        testImports: testImportMetadata,
-      },
-      ...rows,
-      ...unowned,
-    ]
-      .map((row) => JSON.stringify(row))
-      .join("\n") + "\n"
-  );
+  yield JSON.stringify({
+    snapshot: true,
+    ...locations,
+    counts: workspaceDraftCounts(summary),
+    ...global,
+  }) + "\n";
+  for (const row of rows) yield JSON.stringify(row) + "\n";
+  for (const row of unowned) yield JSON.stringify(row) + "\n";
 }

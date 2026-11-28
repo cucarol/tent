@@ -16,16 +16,10 @@ import { frontmatterBoundary } from "./frontmatter-boundary.js";
 export interface ParsedFrontmatter {
   data: Record<string, unknown>;
   body: string;
-  /** Original top-level key order, retained when serializing. */
   keyOrder: string[];
 }
 
-export const NODE_FRONTMATTER_KEY_ORDER = ["id", "type", "tags", "status"];
-
-/** Keep an explicitly stored Node title in sync with its identity filename. */
-export function syncNodeTitle(data: Record<string, unknown>, nodePath: string): void {
-  if (data.title !== undefined) data.title = nodePath.slice(nodePath.lastIndexOf("/") + 1);
-}
+export const NODE_FRONTMATTER_KEY_ORDER = ["id", "type", "files"];
 
 type Source = {
   document?: Document;
@@ -42,7 +36,6 @@ export type FrontmatterCacheEntry = { data: Record<string, unknown>; keys: strin
 export type FrontmatterCache = Map<string, FrontmatterCacheEntry>;
 const caches = new AsyncLocalStorage<{ previous: FrontmatterCache; used: FrontmatterCache }>();
 
-/** Cache only the parse of exact header bytes; callers must still read live documents. */
 export async function withFrontmatterCache<T>(
   previous: FrontmatterCache,
   action: () => Promise<T>,
@@ -145,7 +138,6 @@ function readYaml(text: string): { document: Document; data: Record<string, unkn
   }
 }
 
-/** Serialize JSON-compatible metadata; undefined object properties remove declarations. */
 export function serializeFrontmatter(
   data: Record<string, unknown>,
   body: string,

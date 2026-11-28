@@ -7,22 +7,18 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { runCardCommand } from "../src/cli/card-commands.js";
 import { runNodeCommand } from "../src/cli/node-commands.js";
 import { parseFrontmatter } from "../src/core/base/frontmatter.js";
 import { scaffoldInWorkspace } from "./scaffold.js";
 
 const scratch = testScratchRoot();
 
-test("Card and Node reject invalid option syntax without workspace discovery", async (t) => {
+test("Node rejects invalid option syntax without workspace discovery", async (t) => {
   await fs.mkdir(scratch, { recursive: true });
   const root = await fs.mkdtemp(path.join(scratch, "tent-cli-args-invalid-"));
   t.after(() => removeTestFixture(root, { recursive: true, force: true }));
   const dataDir = path.join(root, "absent");
-  for (const [run, flag] of [
-    [runCardCommand, "prompt"],
-    [runNodeCommand, "body"],
-  ] as const) {
+  for (const [run, flag] of [[runNodeCommand, "body"]] as const) {
     for (const args of [
       ["--unknown"],
       [`--${flag}`],
@@ -37,9 +33,6 @@ test("Card and Node reject invalid option syntax without workspace discovery", a
       await assert.rejects(fs.stat(dataDir), { code: "ENOENT" });
     }
   }
-  const invalidScope = await runCardCommand("list", ["--prompt=text"], { cwd: root });
-  assert.match(invalidScope.stderr, /Unknown option ['"]?--prompt/);
-  await assert.rejects(fs.stat(dataDir), { code: "ENOENT" });
 });
 
 test("full CLI preserves text, stdin, repeated options and terminators through direct CLI", async (t) => {
@@ -48,7 +41,13 @@ test("full CLI preserves text, stdin, repeated options and terminators through d
   t.after(() => removeTestFixture(root, { recursive: true, force: true }));
   const workspace = path.join(root, "workspace");
   const dataDir = path.join(root, "service");
-  await scaffoldInWorkspace(workspace, { name: "CLI arguments" });
+  await scaffoldInWorkspace(workspace, {
+    name: "CLI arguments",
+    nodes: [{ id: "node-parent", name: "Parent", type: "goal", body: "Purpose" }],
+  });
+  await fs.mkdir(path.join(workspace, "docs"));
+  await fs.writeFile(path.join(workspace, "docs/source file.md"), "# Reference");
+  await fs.writeFile(path.join(workspace, "docs/参考.md"), "# Reference");
   await initializeFixtureHistory(path.join(workspace, ".tent"));
   const entry = fileURLToPath(new URL("../src/cli/tent.ts", import.meta.url));
   const env = Object.fromEntries(
@@ -86,13 +85,14 @@ test("full CLI preserves text, stdin, repeated options and terminators through d
     const text = "-- literal=值 😀\r\n\t keep spaces  \n";
     const created = await success("node", "create", [
       "--type=prompt",
+      "--parent=node-parent",
       "--body=discard",
       `--body=${text}`,
       "--",
       "--named-node",
     ]);
     const filename = path.join(workspace, created.node.path);
-    assert.equal(created.node.path, ".tent/--named-node/--named-node.md");
+    assert.equal(created.node.path, ".tent/Parent/--named-node/--named-node.md");
     assert.equal(parseFrontmatter(await fs.readFile(filename, "utf8")).body, text);
     const stdinNode = await success(
       "node",
@@ -103,12 +103,10 @@ test("full CLI preserves text, stdin, repeated options and terminators through d
         "prompt",
         "--body",
         "-",
-        "--description=discard",
-        "--description=Input facts",
-        "--source",
-        "docs/SPEC.md",
-        "--source",
-        "customer discussion",
+        "--parent=node-parent",
+        "--file",
+        "docs/source file.md",
+        "--file=docs/参考.md",
       ],
       text + "stdin\n",
     );
@@ -116,42 +114,10 @@ test("full CLI preserves text, stdin, repeated options and terminators through d
       await fs.readFile(path.join(workspace, stdinNode.node.path), "utf8"),
     );
     assert.equal(written.body, text + "stdin\n");
-    assert.equal(written.data.description, "Input facts");
-    assert.deepEqual(written.data.sources, [
-      { resource: "docs/SPEC.md" },
-      { resource: "customer discussion" },
-    ]);
+    assert.deepEqual(written.data.files, ["docs/source file.md", "docs/参考.md"]);
 
-    const savedCard = async (cardId: string) =>
-      parseFrontmatter(
-        await fs.readFile(path.join(workspace, ".tent/cards", `${cardId}.md`), "utf8"),
-      );
-    await success("role", "create", ["--id", "role-worker", "--title", "Worker"]);
-    const card = await success("card", "create", [
-      "--target=role-worker",
-      "--prompt=discard",
-      "--prompt=" + text,
-      "--source",
-      ".tent/--named-node/--named-node.md",
-      "--source",
-      "docs/SPEC.md",
-    ]);
-    const readCard = await savedCard(card.cardId);
-    assert.equal(readCard.body, text);
-    assert.deepEqual(readCard.data.sources, [
-      { resource: "../--named-node/--named-node.md" },
-      { resource: "docs/SPEC.md" },
-    ]);
-    const stdinCard = await success(
-      "card",
-      "create",
-      ["--target", "role-worker", "--prompt", "-"],
-      text,
-    );
-    assert.equal((await savedCard(stdinCard.cardId)).body, text);
     for (const [command, sub, args] of [
       ["node", "create", ["Rejected", "--type=prompt", "--body", "--retain-version"]],
-      ["card", "create", ["--target=role-worker", "--prompt=valid", "--unknown"]],
     ] as const) {
       const rejected = await cli(command, sub, [...args]);
       assert.equal(rejected.code, 1);

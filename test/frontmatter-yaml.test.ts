@@ -6,10 +6,9 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { test } from "node:test";
 import { parseFrontmatter, serializeFrontmatter } from "../src/core/base/frontmatter.js";
-import { createNode, moveNode, renameNode } from "../src/core/graph/ops.js";
+import { createNode } from "../src/core/graph/ops.js";
 import { scaffoldInWorkspace } from "./scaffold.js";
-import { scaffoldTent } from "../src/core/store/scaffold.js";
-import { nodeNotePath } from "../src/core/store/tree.js";
+import { nodeDocumentPath } from "../src/core/store/tree.js";
 import { editNode, readNodeFile } from "./node-edit.js";
 
 const metadata = [
@@ -127,42 +126,6 @@ test("special keys remain own data and unsupported JS values cannot be silently 
   }
 });
 
-test("rename and move retain nested metadata and comments through real write paths", async (t) => {
-  const scratch = path.resolve(testScratchRoot());
-  await fs.mkdir(scratch, { recursive: true });
-  const dir = await fs.mkdtemp(path.join(scratch, "tent-yaml-structure-"));
-  t.after(() => removeTestFixture(dir, { recursive: true, force: true }));
-  const systemFs = openTestFs(dir);
-  await scaffoldTent(systemFs, { name: "yaml" });
-  const env = { fs: systemFs, clock: { now: () => "2026-09-10T00:00:00Z" }, tentName: "yaml" };
-  const target = {
-    nodeId: await createNode(env, { parentPath: "", name: "Alpha", type: "prompt" }),
-    path: "Alpha",
-  };
-  const parent = {
-    nodeId: await createNode(env, { parentPath: "", name: "Parent", type: "prompt" }),
-    path: "Parent",
-  };
-  const watcher = {
-    nodeId: await createNode(env, { parentPath: "", name: "Watcher", type: "prompt" }),
-    path: "Watcher",
-  };
-  const prefix = `---\n${metadata.replace("node-aaaaaa", watcher.nodeId)}\n---\n`;
-  await systemFs.writeFile(nodeNotePath(watcher.path), prefix + "[target](../Alpha/Alpha.md)\n");
-  const renamed = await renameNode(env, target.nodeId, "Beta");
-  assert.ok(renamed.rewrittenNotes.includes(watcher.path));
-  assert.equal(
-    await systemFs.readFile(nodeNotePath(watcher.path)),
-    prefix + "[target](../Beta/Beta.md)\n",
-  );
-  const moved = await moveNode(env, target.nodeId, parent.nodeId);
-  assert.ok(moved.rewrittenNotes.includes(watcher.path));
-  assert.equal(
-    await systemFs.readFile(nodeNotePath(watcher.path)),
-    prefix + "[target](../Parent/Beta/Beta.md)\n",
-  );
-});
-
 test("Core and Docs edits retain unknown YAML and refuse invalid writes without changing disk", async (t) => {
   const scratch = path.resolve(testScratchRoot());
   await fs.mkdir(scratch, { recursive: true });
@@ -170,22 +133,22 @@ test("Core and Docs edits retain unknown YAML and refuse invalid writes without 
   t.after(() => removeTestFixture(dir, { recursive: true, force: true }));
   await scaffoldInWorkspace(dir, { name: "yaml" });
   const systemFs = openTestFs(path.join(dir, ".tent"));
-  const env = { fs: systemFs, clock: { now: () => "2026-09-10T00:00:00Z" }, tentName: "yaml" };
-  const nodeId = await createNode(env, { parentPath: "", name: "Alpha", type: "prompt" });
+  const env = { fs: systemFs };
+  const nodeId = await createNode(env, { parentPath: "", name: "Alpha", type: "goal" });
   const created = { nodeId, path: "Alpha" };
-  const raw = `---\n${metadata.replace("node-aaaaaa", created.nodeId)}\n---\noriginal\r\n`;
-  const notePath = nodeNotePath(created.path);
-  await systemFs.writeFile(notePath, raw);
+  const raw = `---\n${metadata.replace("node-aaaaaa", created.nodeId).replace("type: prompt", "type: goal")}\n---\noriginal\r\n`;
+  const documentPath = nodeDocumentPath(created.path);
+  await systemFs.writeFile(documentPath, raw);
   const expected = parseFrontmatter(raw).data;
   let snapshot = await readNodeFile(systemFs, created.nodeId);
   await editNode(systemFs, created.nodeId, { body: "body\r\n" });
-  const savedRaw = await systemFs.readFile(notePath);
+  const savedRaw = await systemFs.readFile(documentPath);
   const saved = parseFrontmatter(savedRaw);
   assert.equal(saved.body, "body\r\n");
   assert.equal(savedRaw, raw.slice(0, -"original\r\n".length) + "body\r\n");
   assert.deepEqual(saved.data, expected);
   assert.equal(saved.data.sync, undefined);
-  assert.match(await systemFs.readFile(notePath), /# preserved document comment/);
+  assert.match(await systemFs.readFile(documentPath), /# preserved document comment/);
   snapshot = await readNodeFile(systemFs, created.nodeId);
   await editNode(systemFs, created.nodeId, {
     frontmatter: { extra: { array: [{ value: true }] } },
@@ -211,7 +174,7 @@ test("Core and Docs edits retain unknown YAML and refuse invalid writes without 
     }),
     /Invalid frontmatter YAML/,
   );
-  assert.equal(await systemFs.readFile(notePath), snapshot.raw);
+  assert.equal(await systemFs.readFile(documentPath), snapshot.raw);
   await editNode(systemFs, created.nodeId, {
     frontmatter: { owner: "someone" },
   });

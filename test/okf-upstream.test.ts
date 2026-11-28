@@ -14,56 +14,17 @@ async function readPinned() {
   return parsePinned(raw) as { fields: Record<string, string>; body: string };
 }
 
-// 固定副本中代码块外的编号标题，如 "## 5. ..." 与 "### 5.4 ..."。
-function sectionNumbers(body: string): Set<string> {
-  const sections = new Set<string>();
-  let fence: string | undefined;
-  for (const line of body.split("\n")) {
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    if (marker) {
-      if (!fence) fence = marker;
-      else if (marker[0] === fence[0] && marker.length >= fence.length) fence = undefined;
-      continue;
-    }
-    const heading = fence ? undefined : /^#{1,6}\s+(\d+(?:\.\d+)*)\.?\s/.exec(line);
-    if (heading) sections.add(heading[1]!);
-  }
-  return sections;
-}
-
-async function referenceDocuments(): Promise<string[]> {
-  const files = ["docs/SPEC.md", "docs/PLUGIN.md"];
-  for (const entry of await fs.readdir(path.join(repoRoot, "skills"), { withFileTypes: true })) {
-    if (entry.isDirectory()) files.push(`skills/${entry.name}/SKILL.md`);
-  }
-  const references = path.join(repoRoot, "skill-resources", "references");
-  for (const name of (await fs.readdir(references)).sort()) {
-    if (name.endsWith(".md")) files.push(`skill-resources/references/${name}`);
-  }
-  return files;
-}
-
-test("OKF § references in public docs resolve to headings of the pinned upstream spec", async () => {
-  const { fields, body } = await readPinned();
-  const sections = sectionNumbers(body);
-  assert.ok(sections.has("1") && sections.size > 10, "pinned spec exposes numbered headings");
-  const reference =
-    /\bOKF(?:\s+v(\d+(?:\.\d+)*))?\s+§\d+(?:\.\d+)*(?:\s*(?:,|\/|–|\band\b|\bor\b)\s*§\d+(?:\.\d+)*)*/g;
-  let checked = 0;
-  for (const file of await referenceDocuments()) {
-    const lines = (await fs.readFile(path.join(repoRoot, file), "utf8")).split(/\r?\n/);
-    lines.forEach((line, index) => {
-      for (const match of line.matchAll(reference)) {
-        const where = `${file}:${index + 1} "${match[0]}"`;
-        if (match[1]) assert.equal(match[1], fields["okf-version"], `${where} cites another OKF`);
-        for (const [, section] of match[0].matchAll(/§(\d+(?:\.\d+)*)/g)) {
-          assert.ok(sections.has(section!), `${where}: no §${section} in pinned OKF`);
-          checked++;
-        }
-      }
-    });
-  }
-  assert.ok(checked > 0, "public docs cite OKF sections");
+test("SPEC declares the same OKF version as the pinned upstream text", async () => {
+  const { fields } = await readPinned();
+  const spec = await fs.readFile(path.join(repoRoot, "docs/SPEC.md"), "utf8");
+  const section = spec.slice(spec.indexOf("## 1."), spec.indexOf("## 2.")).trim();
+  assert.ok(
+    section.endsWith(
+      "The graph is an Open Knowledge Format v" +
+        fields["okf-version"] +
+        " bundle: every Markdown document under `.tent/` has YAML frontmatter with a `type`.",
+    ),
+  );
 });
 
 test("pinned OKF spec is unmodified upstream text that drives okf-check", async () => {

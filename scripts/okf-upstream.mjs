@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-const REPO = "GoogleCloudPlatform/open-knowledge-format";
+const REPO = "open-knowledge-format/open-knowledge-format";
 const FILE = "SPEC.md";
 const BRANCH = "main";
 export const SOURCE = `https://github.com/${REPO}/blob/${BRANCH}/${FILE}`;
@@ -52,7 +52,6 @@ export function renderPinned({ commit, date, fetchedAt, body }) {
   return header.join("\n") + body;
 }
 
-// 行级差异：先去掉公共首尾，再对中段做 LCS；连续删改合成一块，块内成对的算 changed。
 export function diffLines(before, after) {
   const a = before.split("\n"),
     b = after.split("\n");

@@ -12,7 +12,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..");
 
 test("开源可移植性:发布源文件不含开发者机器绝对路径", async () => {
-  const tracked = gitTrackedFiles();
+  const tracked = gitRecords("ls-files", "-z");
+  assert.ok(!tracked.includes("AGENTS.md"), "AGENTS.md is local and must not be Git-tracked");
   for (const retiredRoot of [".tent/", "output/"]) {
     assert.equal(
       tracked.some((entry) => entry === retiredRoot.slice(0, -1) || entry.startsWith(retiredRoot)),
@@ -21,14 +22,21 @@ test("开源可移植性:发布源文件不含开发者机器绝对路径", asyn
     );
   }
 
-  const localRoots = [repoRoot, os.homedir()].flatMap((entry) => [
-    entry,
-    entry.replaceAll("\\", "/"),
-  ]);
-  const forbidden = [
-    ...localRoots.map((entry) => new RegExp(escapeRegExp(entry), "i")),
-    new RegExp(`C:[\\\\/]+${"cuca" + "rol"}[\\\\/]+_code[\\\\/]+Tent`, "i"),
-  ];
+  const worktrees = gitRecords("worktree", "list", "--porcelain", "-z")
+    .filter((record) => record.startsWith("worktree "))
+    .map((record) => record.slice("worktree ".length));
+  const localRoots = new Set([repoRoot, os.homedir(), ...worktrees]);
+  const forbidden = Array.from(
+    localRoots,
+    (entry) =>
+      new RegExp(
+        entry
+          .split(/[\\/]+/)
+          .map(escapeRegExp)
+          .join("[\\\\/]+"),
+        "i",
+      ),
+  );
   for (const entry of tracked) {
     const file = path.join(repoRoot, entry);
     if (!(await exists(file))) continue;
@@ -41,7 +49,7 @@ test("开源可移植性:发布源文件不含开发者机器绝对路径", asyn
   }
 
   const pkg = JSON.parse(await fs.readFile(path.join(repoRoot, "package.json"), "utf8"));
-  const manifest = JSON.parse(await fs.readFile(path.join(repoRoot, "manifest.json"), "utf8"));
+  const lock = JSON.parse(await fs.readFile(path.join(repoRoot, "package-lock.json"), "utf8"));
   const releaseWorkflow = await fs.readFile(
     path.join(repoRoot, ".github", "workflows", "release.yml"),
     "utf8",
@@ -49,39 +57,23 @@ test("开源可移植性:发布源文件不含开发者机器绝对路径", asyn
   const readme = await fs.readFile(path.join(repoRoot, "README.md"), "utf8");
   const readmeZh = await fs.readFile(path.join(repoRoot, "README.zh-CN.md"), "utf8");
   const spec = await fs.readFile(path.join(repoRoot, "docs", "SPEC.md"), "utf8");
-  await fs.readFile(path.join(repoRoot, "skills", "tent-init", "SKILL.md"), "utf8");
-  const recipients = await fs.readFile(
-    path.join(repoRoot, "skill-resources", "references", "roles.md"),
-    "utf8",
-  );
-  const inputSkill = await fs.readFile(
-    path.join(repoRoot, "skills", "tent-save", "SKILL.md"),
-    "utf8",
-  );
+  await fs.readFile(path.join(repoRoot, "skills", "init", "SKILL.md"), "utf8");
+  const graphSkill = await fs.readFile(path.join(repoRoot, "skills", "graph", "SKILL.md"), "utf8");
   assert.equal(pkg.bin.tent, "./cli.mjs");
   assert.equal(pkg.bin["tent-service"], undefined);
   assert.equal(pkg.bin["tent-mcp"], undefined);
   assert.equal(pkg.license, "MIT");
   assert.equal(pkg.author, "cucarol");
-  assert.equal(pkg.author, manifest.author);
-  assert.equal(pkg.version, "0.2.1");
-  assert.equal(manifest.name, "Tent");
-  assert.equal(
-    manifest.minAppVersion,
-    undefined,
-    "release manifest has no Obsidian compatibility axis",
-  );
-  assert.equal(manifest.isDesktopOnly, undefined, "release manifest has no Obsidian plugin flag");
+  assert.equal(lock.version, pkg.version);
+  assert.equal(lock.packages[""].version, pkg.version);
   assert.equal(pkg.repository.url, "git+https://github.com/cucarol/tent.git");
   assert.equal(pkg.bugs.url, "https://github.com/cucarol/tent/issues");
   assert.equal(pkg.homepage, "https://github.com/cucarol/tent#readme");
-  assert.equal(pkg.version, manifest.version, "npm package version matches release manifest");
   assert.match(pkg.description, /^[\x20-\x7E]+\.$/, "npm description 使用完整英文句子");
   for (const keyword of ["cli", "okf", "coding-agents"]) {
     assert.ok(pkg.keywords.includes(keyword), `npm keywords 包含 ${keyword}`);
   }
   assert.match(releaseWorkflow, /npm pack --ignore-scripts/);
-  assert.ok(pkg.files.includes("skills/"), "npm 发布包包含 bundled skills/");
   assert.ok(pkg.files.includes("cli.mjs"), "npm 发布包包含 CLI bundle");
   assert.equal(await exists(path.join(repoRoot, "LICENSE")), true);
   const skillDirectories = (
@@ -94,29 +86,17 @@ test("开源可移植性:发布源文件不含开发者机器绝对路径", asyn
         : undefined,
     ),
   );
-  assert.deepEqual(skillEntrypoints.filter((name) => name !== undefined).sort(), [
-    "tent-init",
-    "tent-load",
-    "tent-role",
-    "tent-save",
-  ]);
-  // Both languages carry the three-type Node model.
-  assert.match(readme, /`type` is exactly `goal`, `prompt` or `output`/);
-  assert.match(readmeZh, /`type` 只能是 `goal`、`prompt` 或 `output`/);
+  assert.deepEqual(skillEntrypoints.filter((name) => name !== undefined).sort(), ["graph", "init"]);
+  // Both languages introduce each of the three Node types.
   for (const text of [readme, readmeZh]) {
+    for (const type of ["Goal", "Prompt", "Output"])
+      assert.ok(text.includes(`- **${type}**`), type);
     assert.match(text, /npm run plugin:build/);
     assert.match(text, /codex plugin add tent@tent-local/);
-    assert.match(text, /`tags`/);
-    assert.match(text, /`decision`/);
     assert.match(text, /https:\/\/github\.com\/cucarol\/tent\/releases\/latest/);
   }
-  const installation = await fs.readFile(path.join(repoRoot, "docs/PLUGIN.md"), "utf8");
-  for (const host of ["codex", "claude-code"])
-    assert.ok(installation.includes(`plugins/${host}/tent/`));
-  assert.match(installation, /codex plugin marketplace add "<交付根目录的绝对路径>\/codex"/);
-  assert.match(installation, /claude plugin marketplace add "<交付根目录的绝对路径>\/claude-code"/);
   assert.ok(pkg.files.includes("README.zh-CN.md"), "npm package carries the linked Chinese README");
-  assert.match(spec, /Node, Role and Card are the only concepts/);
+  assert.match(spec, /Without `--parent` it makes the top goal, and fails when there is one\./);
   // Installation metadata and resources are contracts; prose remains editable.
   const { parseFrontmatter } = await import("../src/core/base/frontmatter.js");
   for (const name of skillEntrypoints.filter((name): name is string => name !== undefined)) {
@@ -132,19 +112,17 @@ test("开源可移植性:发布源文件不含开发者机器绝对路径", asyn
       true,
     );
   }
-  assert.ok(inputSkill.trim(), "Node guidance must be included in its Skill");
-  assert.ok(recipients.trim(), "Role command resource must be included");
+  assert.ok(graphSkill.trim(), "Node guidance must be included in its Skill");
 });
 
-test("docs/skill drift: current Node/Role/Card protocol and canonical type", async () => {
+test("SPEC describes a typed tree with one top goal", async () => {
   const spec = await fs.readFile(path.join(repoRoot, "docs", "SPEC.md"), "utf8");
 
-  // SPEC: canonical Node type, immutable Card, and optional Role.
-  assert.match(spec, /`type` is required and is exactly `goal`, `prompt` or `output`/);
-  assert.match(spec, /Node, Role and Card are the only concepts/);
+  assert.match(spec, /`type` is exactly `goal`, `prompt` or `output`/);
+  assert.match(spec, /Without `--parent` it makes the top goal, and fails when there is one\./);
 });
 
-test("OKF 0.2 validates YAML and reserved documents separately from link integrity", async (t) => {
+test("OKF 0.3 validates YAML and reserved documents separately from link integrity", async (t) => {
   const scratch = testScratchRoot();
   await fs.mkdir(scratch, { recursive: true });
   const dir = await fs.mkdtemp(path.join(scratch, "okf-check-"));
@@ -164,12 +142,16 @@ test("OKF 0.2 validates YAML and reserved documents separately from link integri
   };
   await fs.writeFile(
     path.join(dir, "index.md"),
-    '---\nokf_version: "0.2"\n---\n# Index\n- [Entry](<space concept.md>)\n',
+    '---\nokf_version: "0.3"\ntitle: Sample\ndescription: Demonstrates the format.\nlicense: MIT\nx-tent-example: true\n---\n# Index\n- [Entry](<space concept.md>)\n',
   );
   await fs.writeFile(
     path.join(dir, "space concept.md"),
     '---\ntype: CustomType\ncustom: {nested: [1, 2]}\nverified: {by: "human:test", at: "2026-09-18T00:00:00Z"}\n---\n[Root](/index.md)\n[Missing][m]\n\n[m]: missing.md\n\n`[Example](code.md)`\n',
   );
+  await fs.writeFile(path.join(dir, "README.md"), "# Bundle documentation\n");
+  await fs.writeFile(path.join(dir, "metadata.md"), "---\ncustom: {nested: [1, 2]}\n---\n");
+  await fs.mkdir(path.join(dir, ".hidden"));
+  await fs.writeFile(path.join(dir, ".hidden/ignored.md"), "---\n[not a mapping]\n---\n");
   let result = check();
   assert.equal(result.status, 0);
   assert.equal(result.report.conformant, true);
@@ -180,35 +162,38 @@ test("OKF 0.2 validates YAML and reserved documents separately from link integri
   result = check("--check-links");
   assert.equal(result.status, 1);
   assert.equal(result.report.conformant, true);
-  await fs.writeFile(path.join(dir, "missing.md"), "---\ntype: note\n---\n");
+  await fs.writeFile(path.join(dir, "missing.md"), "---\ntype: comment\n---\n");
   assert.equal(check("--check-links").status, 0);
   for (const invalid of [
     "---\ntype: [broken\n---\n",
-    "---\ntype: 42\n---\n",
-    "---\ntype: ''\n---\n",
-    "No frontmatter",
+    "---\n[not a mapping]\n---\n",
+    "---\ncustom: valid but unclosed\n",
   ]) {
     await fs.writeFile(path.join(dir, "missing.md"), invalid);
     assert.equal(check().report.conformant, false, invalid);
   }
-  await fs.writeFile(path.join(dir, "missing.md"), "---\ntype: note\n---\n");
-  await fs.writeFile(path.join(dir, "index.md"), "---\ntype: index\n---\n# Index\n");
+  await fs.writeFile(path.join(dir, "missing.md"), "---\ntype: comment\n---\n");
+  await fs.mkdir(path.join(dir, "nested"));
+  const nestedIndex = path.join(dir, "nested/index.md");
+  await fs.writeFile(nestedIndex, "---\ntitle: Nested\n---\n# Index\n");
   assert.equal(check().report.errors[0].rule, "§8");
-  await fs.writeFile(path.join(dir, "index.md"), "# Index\n");
+  await fs.writeFile(nestedIndex, "# Index\n");
+  await fs.writeFile(path.join(dir, "log.md"), "---\ncustom: value\n---\n# Updates\n");
+  assert.equal(check().report.errors[0].rule, "§9");
   await fs.writeFile(path.join(dir, "log.md"), "# Updates\n\n## 2026-02-30\n- Impossible date\n");
   assert.equal(check().report.errors[0].rule, "§9");
 });
 
-test("OKF workspace validation skips runtime files but includes Role and Note documents", async (t) => {
+test("OKF workspace validation skips runtime files but includes Role and Comment documents", async (t) => {
   const scratch = testScratchRoot();
   await fs.mkdir(scratch, { recursive: true });
   const dir = await fs.mkdtemp(path.join(scratch, "okf-workspace-"));
   t.after(() => removeTestFixture(dir, { recursive: true, force: true }));
-  for (const folder of ["temp", "roles", "notes"])
+  for (const folder of ["temp", "roles", "comments"])
     await fs.mkdir(path.join(dir, ".tent", folder), { recursive: true });
   await fs.writeFile(path.join(dir, ".tent/temp/trace.md"), "Runtime only");
   await fs.writeFile(path.join(dir, ".tent/roles/role-test.md"), "---\ntype: role\n---\n");
-  await fs.writeFile(path.join(dir, ".tent/notes/note-test.md"), "---\ntype: note\n---\n");
+  await fs.writeFile(path.join(dir, ".tent/comments/comment-test.md"), "---\ntype: comment\n---\n");
   const result = spawnSync(
     process.execPath,
     [path.join(repoRoot, "scripts/okf-check.mjs"), "--workspace", dir, "--json"],
@@ -227,17 +212,13 @@ async function exists(target: string): Promise<boolean> {
   }
 }
 
-function gitTrackedFiles(): string[] {
-  const result = spawnSync("git", ["ls-files", "-z"], {
+function gitRecords(...args: string[]): string[] {
+  const result = spawnSync("git", args, {
     cwd: repoRoot,
     encoding: "buffer",
   });
   assert.equal(result.status, 0, result.stderr?.toString("utf8"));
-  return result.stdout
-    .toString("utf8")
-    .split("\0")
-    .filter(Boolean)
-    .map((entry) => entry.replaceAll("\\", "/"));
+  return result.stdout.toString("utf8").split("\0").filter(Boolean);
 }
 
 function escapeRegExp(value: string): string {

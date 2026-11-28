@@ -1,12 +1,15 @@
 import { execFile } from "node:child_process";
 
-/** Read-only Git invocation shared by current facts and historical analysis. */
-export async function repositoryCommand(root: string, args: string[]): Promise<string> {
+export async function repositoryCommand(
+  root: string,
+  args: string[],
+  input?: string,
+): Promise<string> {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith("GIT_")),
   );
-  return new Promise((resolve, reject) =>
-    execFile(
+  return new Promise((resolve, reject) => {
+    const child = execFile(
       "git",
       [
         "--no-optional-locks",
@@ -24,6 +27,12 @@ export async function repositoryCommand(root: string, args: string[]): Promise<s
         error
           ? reject(Object.assign(new Error(stderr.trim() || error.message), { code: error.code }))
           : resolve(stdout),
-    ),
-  );
+    );
+    if (input !== undefined) {
+      child.stdin?.on("error", (error: NodeJS.ErrnoException) => {
+        if (error.code !== "EPIPE") reject(error);
+      });
+      child.stdin?.end(input);
+    }
+  });
 }

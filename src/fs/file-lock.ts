@@ -1,17 +1,12 @@
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
-import { dirname, toNamespacedPath } from "node:path";
+import { toNamespacedPath } from "node:path";
 import { setTimeout } from "node:timers/promises";
 
 type LockOwner = { token: string; pid: number };
 
 export class FileLockBusyError extends Error {}
 
-/**
- * Cross-process lock: a directory published whole by rename, naming the process that holds it.
- * A dead holder is reclaimed at once and a live one is never evicted, however old. Waiting only
- * retries the acquisition; the action runs once. A disposable record can skip the flush.
- */
 export async function withFileLock<T>(
   lock: string,
   action: () => Promise<T>,
@@ -68,15 +63,6 @@ export async function withFileLock<T>(
   }
 }
 
-/** The graph's one write lock; a new Tent's first write creates its directory. */
-export async function withMutationLock<T>(lock: string, action: () => Promise<T>): Promise<T> {
-  await fs.mkdir(dirname(lock), { recursive: true });
-  return withFileLock(lock, action, {
-    waitMs: 8_000,
-    busyMessage: `Tent mutation lock is still busy after waiting 8 seconds: ${lock}. Wait for the other write to finish; if no Tent command is running, delete that directory.`,
-  });
-}
-
 const exists = (lock: string) =>
   fs.stat(lock).then(
     () => true,
@@ -86,7 +72,6 @@ const exists = (lock: string) =>
     },
   );
 
-/** Publish a complete owner record atomically; false when another holder got there first. */
 async function publish(lock: string, owner: LockOwner, flush: boolean): Promise<boolean> {
   const pending = await fs.mkdtemp(toNamespacedPath(`${lock}.pending-`));
   try {

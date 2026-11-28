@@ -1,142 +1,138 @@
-import { removeTestFixture } from "./node-fs.js";
-import { openTestFs } from "./node-fs.js";
-import { testScratchRoot } from "./scratch.js";
 import assert from "node:assert/strict";
-import * as fs from "node:fs/promises";
+import fs from "node:fs/promises";
 import fsPromises from "node:fs/promises";
-import { syncBuiltinESMExports } from "node:module";
-import * as path from "node:path";
+import path from "node:path";
 import test from "node:test";
-import { NodeFs } from "../src/fs/node-fs.js";
-import { scaffoldInWorkspace } from "./scaffold.js";
-import { serializeFrontmatter } from "../src/core/base/frontmatter.js";
+import { syncBuiltinESMExports } from "node:module";
 import { exportGraph } from "../src/fs/graph-export.js";
+import { runWorkspaceCommand } from "../src/cli/workspace-commands.js";
+import { runTurnHook } from "../src/cli/turn-hook.js";
+import { SqliteDocumentHistory } from "../src/fs/sqlite-history.js";
+import { historyPaths, initializeFixtureRepository, testScratchRoot } from "./scratch.js";
+import { removeTestFixture } from "./node-fs.js";
+import { scaffoldInWorkspace } from "./scaffold.js";
+import { graphFixture } from "./graph-fixture.js";
 
-test("export validates standard bundle materials and reports external and unresolved occurrences without copying them", async (t) => {
-  const scratch = path.resolve(testScratchRoot());
-  await fs.mkdir(scratch, { recursive: true });
-  const workspace = await fs.mkdtemp(path.join(scratch, "standard-export-"));
-  t.after(() => removeTestFixture(workspace, { recursive: true, force: true }));
-  await scaffoldInWorkspace(workspace, {
-    name: "standard export",
-    nodes: [{ id: "node-material", name: "Material", type: "prompt" }],
-  });
-  const systemRoot = path.join(workspace, ".tent"),
-    adapter = openTestFs(systemRoot);
-  const raw = serializeFrontmatter(
+test("export captures and copies graph bytes and history without resolving materials", async (t) => {
+  const f = await graphFixture(t);
+  await f.node(
+    "Top/Output/Old filename.md",
     {
-      id: "node-material",
-      type: "prompt",
-      resource: "./owned.bin",
-      sources: [
-        { resource: "../../outside.txt" },
-        { resource: "population scope" },
-        { resource: "https://example.com/reference" },
-        { resource: "../../outside.txt", title: "same file, other purpose" },
-      ],
+      id: "node-output",
+      type: "output",
+      files: ["missing/docs.md"],
     },
-    "Context\r\n",
+    "Still part of the graph.",
   );
-  await adapter.writeFile("Material/Material.md", raw);
-  await fs.writeFile(path.join(workspace, "outside.txt"), "external bytes");
-  const mount = {
-    workspaceRoot: workspace,
-    systemRoot,
-    workspaceId: "ws-standard-export",
-    env: { fs: adapter },
-  };
-  await assert.rejects(exportGraph(mount, "output/missing"), /Owned material missing/);
-  await adapter.writeBinary("Material/owned.bin", Buffer.from([0, 1, 255]));
-  const ordinaryNode = serializeFrontmatter(
-    { id: "node-ordinary", type: "prompt" },
-    "Current Node",
-  );
-  await adapter.writeFile("version-leases/version-leases.md", ordinaryNode);
-  await adapter.writeFile(".git/mutation.lock.stale-test/owner.json", '{"pid":1}');
-  await adapter.writeFile(".git/tent-material-cache/disposable.json", '{"disposable":true}');
-  const legacyBytes = Buffer.from([0, 255, 254, 128]);
-  await adapter.writeBinary("attachments/legacy.bin", legacyBytes);
-  const ordinaryFiles = new Map([
-    ["attachments/ordinary.md", Buffer.from("---\nx: [\n---\nordinary attachment bytes\n")],
-    ["notes/ordinary.md", Buffer.from("---\nx: [\n---\nordinary file bytes\n")],
-    ["notes/binary.md", Buffer.from([0, 255, 254, 128])],
-    ["notes/metadata.md", Buffer.from("---\nresource: ./absent.bin\n---\nNot a Node\n")],
-  ]);
-  for (const [file, bytes] of ordinaryFiles) await adapter.writeBinary(file, bytes);
-  await adapter.mkdir("attachments/empty");
-  const attachmentNode = serializeFrontmatter(
-    { id: "node-attachments", type: "prompt", resource: "./owned.txt" },
-    "[ordinary file](./legacy.bin) ![image](./missing.png) [missing ordinary link](./missing.bin)\n",
-  );
-  await adapter.writeFile("attachments/attachments.md", attachmentNode);
-  await assert.rejects(
-    exportGraph(mount, "output/missing-native-material"),
-    /Owned material missing/,
-  );
-  await adapter.writeFile("attachments/owned.txt", "Node material");
-  const result = await exportGraph(mount, "output/valid");
-  for (const [file, bytes] of ordinaryFiles)
-    assert.deepEqual(await fs.readFile(path.join(result.outputDir, ".tent", file)), bytes);
-  const manifest = JSON.parse(
-    await fs.readFile(path.join(result.outputDir, "tent-export.json"), "utf8"),
-  );
-  assert.deepEqual(
-    await fs.readFile(path.join(result.outputDir, ".tent/attachments/legacy.bin")),
-    legacyBytes,
-  );
-  assert.equal(
-    await fs.readFile(path.join(result.outputDir, ".tent/attachments/attachments.md"), "utf8"),
-    attachmentNode,
-  );
-  assert.ok((await fs.stat(path.join(result.outputDir, ".tent/attachments/empty"))).isDirectory());
-  assert.equal(manifest.externalNotPacked.length, 3);
-  assert.deepEqual(
-    manifest.externalNotPacked.map((item: { index: number }) => item.index),
-    [0, 2, 3],
-  );
-  assert.equal(manifest.unresolvedMaterials[0].resource, "population scope");
-  await assert.rejects(fs.stat(path.join(result.outputDir, ".tent/.git/tent-material-cache")), {
-    code: "ENOENT",
+  const malformed = await f.node("Top/Bad/Bad.md", { type: "output" });
+  await f.adapter.writeFile("temp/message.md", "Message");
+  await f.adapter.writeFile("canvas.json", '{ "comments": ["A comment on the canvas"] }\n');
+  await f.adapter.writeFile("Top/ignore.txt", "Working file");
+  const command = await runWorkspaceCommand("export", ["--output", "bundle"], {
+    workspace: f.workspace,
+    json: true,
   });
+  assert.equal(command.exitCode, 0, command.stderr);
+  const out = JSON.parse(command.stdout).outputDir;
+  assert.equal(out, path.join(f.workspace, "bundle"));
+  const copied = path.join(out, ".tent");
+  assert.deepEqual(await fs.readdir(out), [".tent"]);
+  for (const file of [malformed, path.join(f.systemRoot, "canvas.json")]) {
+    const relative = path.relative(f.systemRoot, file);
+    assert.deepEqual(await fs.readFile(path.join(copied, relative)), await fs.readFile(file));
+  }
+  assert.deepEqual(
+    (await historyPaths(copied)).sort(),
+    ["Top/Output/Old filename.md", "Top/Top.md"].sort(),
+  );
+  for (const file of ["temp", ".git", "Top/ignore.txt"])
+    await assert.rejects(fs.access(path.join(copied, file)), { code: "ENOENT" });
+  const existing = await runWorkspaceCommand("export", ["--output", "bundle"], {
+    workspace: f.workspace,
+  });
+  assert.equal(existing.exitCode, 1);
   assert.equal(
-    await fs.readFile(path.join(result.outputDir, ".tent/Material/Material.md"), "utf8"),
-    raw,
+    existing.stderr,
+    `${out} is already there.\nNext: name a directory that does not exist yet\n`,
   );
-  assert.equal(
-    await fs.readFile(
-      path.join(result.outputDir, ".tent/version-leases/version-leases.md"),
-      "utf8",
-    ),
-    ordinaryNode,
-  );
-  await assert.rejects(
-    fs.stat(path.join(result.outputDir, ".tent/.git/mutation.lock.stale-test")),
-    {
-      code: "ENOENT",
-    },
-  );
-  await assert.rejects(fs.stat(path.join(result.outputDir, "outside.txt")), { code: "ENOENT" });
+  assert.deepEqual(await fs.readdir(out), [".tent"]);
 });
 
-test("export still rejects malformed native Node, Role and Card frontmatter", async (t) => {
-  const workspace = await fs.mkdtemp(
-    path.join(path.resolve(testScratchRoot()), "export-invalid-native-"),
+test("export accepts an absolute destination outside the Workspace", async (t) => {
+  const f = await graphFixture(t);
+  const sibling = await fs.mkdtemp(path.join(testScratchRoot(), "export-target-"));
+  t.after(() => removeTestFixture(sibling, { recursive: true, force: true }));
+  const destination = path.join(sibling, "bundle");
+  const result = await runWorkspaceCommand("export", ["--output", destination], {
+    workspace: f.workspace,
+    json: true,
+  });
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).outputDir, destination);
+  assert.deepEqual(await historyPaths(path.join(destination, ".tent")), ["Top/Top.md"]);
+});
+
+test("export copies graph history, turns and explanations together", async (t) => {
+  const f = await graphFixture(t);
+  const source = f.adapter.history;
+  assert.ok(source instanceof SqliteDocumentHistory);
+  await runTurnHook(
+    "codex",
+    {
+      eventName: "Stop",
+      cwd: f.workspace,
+      sessionId: "source-session",
+      lastMessage: "Source reply",
+    },
+    String,
   );
-  t.after(() => removeTestFixture(workspace, { recursive: true, force: true }));
-  await scaffoldInWorkspace(workspace, { name: "Invalid native" });
-  const systemRoot = path.join(workspace, ".tent"),
-    adapter = openTestFs(systemRoot);
-  const mount = {
-    workspaceRoot: workspace,
-    systemRoot,
-    workspaceId: "ws-invalid-native",
-    env: { fs: adapter },
-  };
-  for (const file of ["Bad/Bad.md", "roles/role-bad.md", "cards/card-bad.md"]) {
-    await adapter.writeFile(file, "---\nx: [\n---\ninvalid native document\n");
-    await assert.rejects(exportGraph(mount, "output/rejected"), /Invalid frontmatter YAML/);
-    await assert.rejects(fs.stat(path.join(workspace, "output/rejected")), { code: "ENOENT" });
-    await adapter.remove(file);
+  const [{ turn }] = await source.turns.list();
+  const markdown = "Explanation to retain";
+  assert.ok(await source.turns.explain(turn.id, markdown));
+  const { outputDir } = await exportGraph(
+    { workspaceRoot: f.workspace, systemRoot: f.systemRoot },
+    "output/with-turns",
+  );
+  assert.ok((await fs.stat(path.join(outputDir, ".tent/history.sqlite"))).isFile());
+  await assert.rejects(fs.access(path.join(outputDir, ".tent/.git")), { code: "ENOENT" });
+  const copy = new SqliteDocumentHistory(path.join(outputDir, ".tent"));
+  try {
+    assert.deepEqual(await copy.changesInRange(), await source.changesInRange());
+    assert.deepEqual(await copy.turns.list(), await source.turns.list());
+    assert.deepEqual(await copy.turns.detail(turn.id), await source.turns.detail(turn.id));
+    assert.equal((await copy.turns.detail(turn.id))?.explanation, markdown);
+  } finally {
+    await copy.close();
+  }
+});
+
+test("a Workspace copied as a directory keeps its history and recorded turns", async (t) => {
+  const f = await graphFixture(t);
+  await runTurnHook(
+    "codex",
+    { eventName: "Stop", cwd: f.workspace, lastMessage: "Source reply" },
+    String,
+  );
+  const source = f.adapter.history;
+  assert.ok(source instanceof SqliteDocumentHistory);
+  const [{ turn }] = await source.turns.list();
+  assert.ok(await source.turns.explain(turn.id, "Explanation to retain"));
+  const events = await source.changesInRange();
+  const detail = await source.turns.detail(turn.id);
+  await f.adapter.close();
+
+  const relocated = await fs.mkdtemp(path.join(testScratchRoot(), "history-copy-"));
+  t.after(() => removeTestFixture(relocated, { recursive: true, force: true }));
+  await fs.cp(f.systemRoot, path.join(relocated, ".tent"), { recursive: true });
+  initializeFixtureRepository(relocated);
+  const copied = new SqliteDocumentHistory(path.join(relocated, ".tent"));
+  try {
+    assert.deepEqual(await copied.changesInRange(), events);
+    assert.deepEqual(await copied.turns.detail(turn.id), detail);
+    assert.equal(await runTurnHook("codex", { eventName: "Stop", cwd: relocated }, String), "{}\n");
+    assert.equal((await copied.turns.list()).length, 1);
+  } finally {
+    await copied.close();
   }
 });
 
@@ -155,8 +151,6 @@ for (const outcome of ["success", "failure"]) {
         mount = {
           workspaceRoot: workspace,
           systemRoot,
-          workspaceId: "ws-export-rename",
-          env: { fs: openTestFs(systemRoot) },
         },
         originalRename = fsPromises.rename,
         failure = Object.assign(new Error("export directory occupied"), { code: "EBUSY" });
@@ -188,14 +182,8 @@ for (const outcome of ["success", "failure"]) {
         await assert.rejects(fs.stat(destination), { code: "ENOENT" });
         await exportGraph(mount, "output/bundle");
       }
-      const manifest = JSON.parse(
-        await fs.readFile(path.join(destination, "tent-export.json"), "utf8"),
-      );
-      assert.equal(manifest.workspaceId, mount.workspaceId);
-      assert.deepEqual(
-        await fs.readFile(path.join(destination, ".tent", "settings.json")),
-        await fs.readFile(path.join(systemRoot, "settings.json")),
-      );
+      assert.deepEqual(await fs.readdir(destination), [".tent"]);
+      assert.deepEqual(await historyPaths(path.join(destination, ".tent")), []);
     },
   );
 }

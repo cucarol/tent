@@ -2,41 +2,34 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { loadNodeCatalog } from "../src/core/graph/node-catalog.js";
 import {
-  formatStopCoverage,
+  buildStopCoverageIndex,
+  formatStopProblems,
   selectStopCoverage,
   stopCoverageSections,
   type StopCoverageIndex,
 } from "../src/core/return/stop-coverage.js";
 import { sectionKey, sectionFingerprints } from "../src/core/return/section-fingerprint.js";
-import { loadStopCoverage } from "../src/fs/stop-coverage.js";
 import { materialCoverageContains } from "../src/core/base/material-coverage-match.js";
-import { openTestFs, removeTestFixture } from "./node-fs.js";
+
+import { graphFixture } from "./graph-fixture.js";
 
 async function fixture(t: TestContext) {
-  const scratch = fileURLToPath(
-    new URL("../.scratch/converge-stop1103/coverage/", import.meta.url),
-  );
-  await fs.mkdir(scratch, { recursive: true });
-  const root = await fs.mkdtemp(path.join(scratch, "stop-coverage-"));
-  t.after(() =>
-    removeTestFixture(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }),
-  );
-  const systemRoot = path.join(root, ".tent");
-  await fs.mkdir(path.join(systemRoot, ".git"), { recursive: true });
-  await fs.writeFile(path.join(systemRoot, "index.md"), '---\nokf_version: "0.2"\n---\n');
-  const adapter = openTestFs(systemRoot);
+  const f = await graphFixture(t);
+  const ids = new Map<string, string>();
   const node = async (name: string, metadata: string, body = "secret body") => {
-    if (!/(?:^|\n)type:/.test(metadata)) metadata = `type: goal\n${metadata}`;
-    await fs.mkdir(path.join(systemRoot, name), { recursive: true });
-    await fs.writeFile(
-      path.join(systemRoot, name, `${path.basename(name)}.md`),
-      `---\nid: node-${name.replaceAll("/", "-")}\n${metadata}\n---\n${body}`,
-    );
+    if (!/(?:^|\n)type:/.test(metadata)) metadata = "type: goal\n" + metadata;
+    const id = ids.get(name) ?? "node-" + String(ids.size).padStart(6, "0");
+    ids.set(name, id);
+    const file = "Top/" + name + "/" + path.basename(name) + ".md";
+    await f.adapter.writeFile(file, "---\nid: " + id + "\n" + metadata + "\n---\n" + body);
   };
-  const load = () => loadStopCoverage(systemRoot, root, adapter);
-  return { root, systemRoot, adapter, node, load };
+  return {
+    ...f,
+    node,
+    load: async () => buildStopCoverageIndex(await loadNodeCatalog(f.adapter), f.systemRoot),
+  };
 }
 const names = (index: StopCoverageIndex, files: string[], sections?: ReadonlySet<string>) =>
   selectStopCoverage(index, files, sections).map((node) => node.name);
@@ -115,11 +108,11 @@ test("prepared files and changed sections tie above the longest directory or pre
     ],
   };
   assert.deepEqual(names(index, ["docs/spec.md"], new Set([sectionKey("docs/spec.md", "Rules")])), [
-    "File",
     "Section",
+    "File",
   ]);
   assert.deepEqual(names(index, ["docs/spec.md"]), ["File"]);
-  assert.deepEqual(names(index, ["docs/specification.md"]), ["Peer", "Prefix"]);
+  assert.deepEqual(names(index, ["docs/specification.md"]), ["Prefix", "Peer"]);
   assert.deepEqual(names(index, ["docs/another.md"]), ["Directory"]);
   assert.deepEqual(names(index, ["elsewhere.md"]), ["Root"]);
 });
@@ -162,14 +155,14 @@ test("prepared coverage preserves host case rules and checks section changes per
 
 test("Stop picks files, nearest directories and equally precise declarations regardless of type", async (t) => {
   const f = await fixture(t);
-  await f.node("Root", "type: goal\nresource: ../../src/");
-  await f.node("Nearest", "type: prompt\nsources: [{resource: ../../src/core/}]");
-  await f.node("File", "type: output\nresource: ../../src/core/a.ts");
-  await f.node("Peer", "type: goal\nsources: [{resource: ../../src/core/a.ts, track: anything}]");
-  await f.node("Prefix", "sources: [{resource: ../../lib/util*}]");
-  await f.node("Metadata", "description: ../../src/core/a.ts");
+  await f.node("Root", "type: goal\nfiles: [src/]");
+  await f.node("Nearest", "type: prompt\nfiles: [src/core/]");
+  await f.node("File", "type: output\nfiles: [src/core/a.ts]");
+  await f.node("Peer", "type: goal\nfiles: [src/core/a.ts]");
+  await f.node("Prefix", "files: [lib/util*]");
+  await f.node("Metadata", "description: src/core/a.ts");
   const index = await f.load();
-  assert.deepEqual(names(index, ["src/core/a.ts"]), ["File", "Peer"]);
+  assert.deepEqual(names(index, ["src/core/a.ts"]), ["Peer", "File"]);
   assert.deepEqual(names(index, ["src/core/b.ts"]), ["Nearest"]);
   assert.deepEqual(names(index, ["src/other.ts"]), ["Root"]);
   assert.deepEqual(names(index, ["lib/utils/x.ts", "lib/utility.ts"]), ["Prefix"]);
@@ -180,8 +173,8 @@ test("Stop picks files, nearest directories and equally precise declarations reg
 
 test("only actual changes to a linked section beat directory coverage", async (t) => {
   const f = await fixture(t);
-  await f.node("Directory", "resource: ../../docs/");
-  await f.node("Section", 'resource: "../../docs/spec.md#Rules"');
+  await f.node("Directory", "files: [docs/]");
+  await f.node("Section", 'files: ["docs/spec.md#Rules"]');
   const index = await f.load();
   const targets = stopCoverageSections(index, ["docs/spec.md"]);
   assert.deepEqual([...targets.keys()], [sectionKey("docs/spec.md", "Rules")]);
@@ -200,81 +193,57 @@ test("only actual changes to a linked section beat directory coverage", async (t
 test("the three required type names have identical coverage behavior", async (t) => {
   const f = await fixture(t);
   for (const type of ["goal", "prompt", "output"]) {
-    await f.node("Same", `type: ${type}\nresource: ../../src/a.ts`);
+    await f.node("Same", `type: ${type}\nfiles: [src/a.ts]`);
     assert.deepEqual(names(await f.load(), ["src/a.ts"]), ["Same"]);
   }
 });
 
-test("deprecated, invalid and duplicate Nodes cannot provide coverage", async (t) => {
+test("invalid and duplicate Nodes supply no coverage; legacy status changes nothing", async (t) => {
   const f = await fixture(t);
-  await f.node("Live", "resource: ../../src/");
-  await f.node("Old", "status: deprecated\nresource: ../../src/a.ts");
-  await f.node("Invalid", "status: nonsense\nresource: ../../src/a.ts");
+  await f.node("Live", "files: [src/]");
+  await f.node("Old", "status: deprecated\nfiles: [src/a.ts]");
+  await f.node("Invalid", "type: invalid\nfiles: [src/a.ts]");
   // Replace the automatically generated id to make each document valid in isolation.
   for (const name of ["DuplicateA", "DuplicateB"]) {
-    await f.node(name, "resource: ../../src/a.ts");
-    const filename = path.join(f.systemRoot, name, `${name}.md`);
+    await f.node(name, "files: [src/a.ts]");
+    const filename = path.join(f.systemRoot, "Top", name, `${name}.md`);
     await fs.writeFile(
       filename,
-      (await fs.readFile(filename, "utf8")).replace(`node-${name}`, "node-duplicate"),
+      (await fs.readFile(filename, "utf8")).replace(/node-[0-9]{6}/, "node-dupe00"),
     );
   }
-  assert.deepEqual(names(await f.load(), ["src/a.ts"]), ["Live"]);
-});
-
-test("main-checkout absolute materials cover the same relative path in a linked worktree", async (t) => {
-  const f = await fixture(t);
-  await f.node("Main", `resource: ${pathToFileURL(path.join(f.root, "src/a.ts")).href}`);
-  const linked = path.join(f.root, ".worktrees", "linked");
-  const index = await loadStopCoverage(f.systemRoot, linked, f.adapter);
-  assert.deepEqual(names(index, ["src/a.ts"]), ["Main"]);
-  assert.equal(index.nodes[0]!.path, path.join(f.systemRoot, "Main", "Main.md"));
+  assert.deepEqual(names(await f.load(), ["src/a.ts"]), ["Old"]);
 });
 
 test("Stop coverage reads headers, not bodies, and sees a changed Node", async (t) => {
   const f = await fixture(t);
-  await f.node("A", "resource: ../../src/a.ts", "BODY".repeat(40_000));
+  await f.node("A", "files: [src/a.ts]", "BODY".repeat(40_000));
   const readFile = f.adapter.readFile.bind(f.adapter);
   t.mock.method(f.adapter, "readFile", async (filename: string) => {
     assert.notEqual(
       filename,
-      "A/A.md",
+      "Top/A/A.md",
       "coverage must request the header instead of the Node body",
     );
     return readFile(filename);
   });
   assert.deepEqual(names(await f.load(), ["src/a.ts"]), ["A"]);
-  await f.node("A", "resource: ../../src/b.ts");
+  await f.node("A", "files: [src/b.ts]");
   assert.deepEqual(names(await f.load(), ["src/b.ts"]), ["A"]);
 });
 
-test("format emits the exact sections, deterministic order, no truncation or body", () => {
-  assert.equal(formatStopCoverage([]), "");
-  const pointers = Array.from({ length: 120 }, (_, i) => ({
-    nodeId: `node-${i}`,
-    name: `name-${i}-${"x".repeat(90)}`,
-    path: path.resolve(`Node-${String(i).padStart(3, "0")}.md`),
-    type: ["goal", "prompt", "output"][i % 3]!,
-  }));
+test("Stop lists problems sorted by path, and nothing when there are none", () => {
+  assert.equal(formatStopProblems([]), "");
   const problems = [
     { path: path.resolve("Z.md"), problem: "broken resource" },
     { path: path.resolve("A.md"), problem: "duplicate id" },
   ];
-  const text = formatStopCoverage([...pointers].reverse(), problems);
   assert.equal(
-    text,
-    "Files changed this turn are covered by these Tent Nodes:\n" +
-      pointers.map((node) => `- ${node.name} (${node.type}): ${node.path}`).join("\n") +
-      "\n\nCorrect each against what it records: a goal against what the user wants now, a prompt against the decisions made, an output against the workspace. Record anything lasting the turn settled. Leave a Node that still matches as it is, and if nothing changed say nothing about Tent: a check that changed nothing is noise to the user.\n\nThese Tent Node files have problems:\n" +
+    formatStopProblems(problems),
+    "These Tent files have problems:\n" +
       [...problems]
         .reverse()
         .map((item) => `- ${item.path}: ${item.problem}`)
         .join("\n"),
-  );
-  assert.ok(text.length > 8192);
-  assert.equal(text.includes("\r"), false);
-  assert.equal(
-    formatStopCoverage([], [problems[0]!]),
-    `These Tent Node files have problems:\n- ${problems[0]!.path}: broken resource`,
   );
 });

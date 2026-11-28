@@ -6,7 +6,6 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import { syncBuiltinESMExports } from "node:module";
-import { NodeFs } from "../src/fs/node-fs.js";
 import { durableReplace, syncDirectory } from "../src/fs/durable-file.js";
 
 async function fixture(t: TestContext) {
@@ -33,7 +32,7 @@ test("writes into new nested directories complete, including Windows namespaced 
   );
 });
 
-test("text and binary replacements sync prepared bytes before publication", async (t) => {
+test("text replacements sync prepared bytes before publication", async (t) => {
   const { root, adapter } = await fixture(t);
   const events: string[] = [];
   const open = fs.open,
@@ -55,10 +54,8 @@ test("text and binary replacements sync prepared bytes before publication", asyn
   });
   restoreBuiltins(t);
   await adapter.writeFile("text.md", "原文\n");
-  await adapter.writeBinary("data.bin", Uint8Array.from([0, 255, 1, 128]));
-  assert.deepEqual(events, ["sync", "rename", "sync", "rename"]);
+  assert.deepEqual(events, ["sync", "rename"]);
   assert.equal(await fs.readFile(path.join(root, "text.md"), "utf8"), "原文\n");
-  assert.deepEqual(await fs.readFile(path.join(root, "data.bin")), Buffer.from([0, 255, 1, 128]));
 });
 
 test("failed file sync rejects the save, keeps the original and removes the prepared file", async (t) => {
@@ -77,7 +74,7 @@ test("failed file sync rejects the save, keeps the original and removes the prep
   restoreBuiltins(t);
   await assert.rejects(adapter.writeFile("keep.md", "new bytes"), (error) => error === failure);
   assert.equal(await fs.readFile(path.join(root, "keep.md"), "utf8"), "last complete bytes");
-  assert.deepEqual(await fs.readdir(root), [".git", "keep.md"]);
+  assert.deepEqual(await fs.readdir(root), ["history.sqlite", "keep.md"]);
 });
 
 test("publication failure keeps the original and cleans up the synced temporary", async (t) => {
@@ -91,7 +88,7 @@ test("publication failure keeps the original and cleans up the synced temporary"
   restoreBuiltins(t);
   await assert.rejects(durableReplace(file, "replacement"), (error) => error === failure);
   assert.equal(await fs.readFile(file, "utf8"), "original");
-  assert.deepEqual(await fs.readdir(root), [".git", "keep.md"]);
+  assert.deepEqual(await fs.readdir(root), ["history.sqlite", "keep.md"]);
 });
 
 test(

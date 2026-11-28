@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tent</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <script>
+      // The reader's theme and grid before the first paint, so a dark choice never flashes light.
+      try {
+        const theme = localStorage.getItem("tent.theme");
+        if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+        if (localStorage.getItem("tent.grid") === "off") document.documentElement.dataset.grid = "off";
+      } catch {}
+    </script>
+    <link rel="stylesheet" href="styles.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <main id="stage">
+      <div id="grid"></div>
+      <div id="world">
+        <div id="scope"></div>
+        <svg id="links" aria-hidden="true"></svg>
+        <div id="ink-under"></div>
+        <div id="panels"></div>
+        <div id="labels"></div>
+        <div id="far"><canvas hidden></canvas><canvas hidden></canvas></div>
+        <div id="ink"></div>
+      </div>
+    </main>
+
+    <header class="top">
+      <div class="group view" role="toolbar" aria-label="View">
+        <button class="tool" data-ctl="find" data-tip="ctl.find" data-key="Ctrl K" data-icon="search"></button>
+        <button class="tool" data-ctl="save" data-tip="ctl.save" data-icon="download"></button>
+        <span class="sep edits"></span>
+        <button class="tool edits" data-ctl="undo" data-tip="ctl.undo" data-key="Ctrl Z" data-icon="undo" disabled></button>
+        <button class="tool edits" data-ctl="redo" data-tip="ctl.redo" data-key="Ctrl Shift Z" data-icon="redo" disabled></button>
+        <span class="sep"></span>
+        <button class="zoom-level" data-ctl="zoom" aria-haspopup="menu" aria-expanded="false"></button>
+        <button class="tool" data-ctl="fit" data-tip="ctl.fit" data-key="Shift 1" data-icon="fit"></button>
+        <button class="tool" data-ctl="ink-hide" data-tip="draw.hide" data-key="Shift H" data-icon="preview"></button>
+        <span class="sep"></span>
+        <button class="tool" data-ctl="help" data-tip="ctl.help" data-key="?" data-icon="help"></button>
+      </div>
+
+      <div class="mid">
+        <div class="group pill">
+          <div class="legend" role="group" aria-label="Types"><span class="lg-types"></span></div>
+          <span class="sep"></span>
+          <div class="tooling">
+            <span class="tools" role="group" aria-label="Tools">
+              <button class="tool on" data-tool="select" data-tip="draw.select" data-key="V" data-icon="pointer"></button>
+              <button class="tool" data-tool="hand" data-tip="draw.hand" data-key="H" data-icon="hand"></button>
+              <button class="tool" data-tool="pen" data-tip="draw.pen" data-key="P" data-icon="pen"></button>
+              <button class="tool" data-tool="text" data-tip="draw.text" data-key="T" data-icon="type"></button>
+            </span>
+          </div>
+        </div>
+        <div class="under">
+          <div class="group sub draw" role="group" hidden>
+            <span class="kinds" role="radiogroup">
+              <span class="choose" data-group="pen">
+                <button class="tool" data-kind="pen" data-tip="draw.pen" data-key="P"></button>
+                <button class="opens" data-group="pen" aria-haspopup="menu" aria-expanded="false" tabindex="-1"></button>
+              </span>
+              <button class="tool" data-kind="arrow" data-tip="draw.arrow" data-key="L" data-icon="arrowUpRight"></button>
+              <span class="choose" data-group="shape">
+                <button class="tool" data-kind="rectangle" data-tip="draw.rectangle" data-key="S"></button>
+                <button class="opens" data-group="shape" aria-haspopup="menu" aria-expanded="false" tabindex="-1"></button>
+              </span>
+              <button class="tool" data-kind="eraser" data-tip="draw.eraser" data-key="E" data-icon="eraser"></button>
+            </span>
+            <span class="sep kinds-sep"></span>
+            <span class="weights" role="radiogroup">
+              <button class="weight" data-weight="0" data-tip="draw.thin"><i></i></button>
+              <button class="weight" data-weight="1" data-tip="draw.regular"><i></i></button>
+              <button class="weight" data-weight="2" data-tip="draw.bold"><i></i></button>
+            </span>
+            <span class="sep"></span>
+            <span class="inks" role="radiogroup">
+              <button class="swatch on" data-ink="ink" data-tip="draw.ink"><i></i></button>
+              <button class="swatch" data-ink="orange" data-tip="draw.orange"><i></i></button>
+              <button class="swatch" data-ink="blue" data-tip="draw.blue"><i></i></button>
+            </span>
+          </div>
+          <div class="group sub pick-bar" hidden></div>
+          <div class="group sub lit-bar" hidden></div>
+          <div class="status"></div>
+        </div>
+      </div>
+
+      <aside class="group corner"><p class="ca-missing" hidden></p><div class="held-bar" hidden></div><div class="bots" hidden></div></aside>
+    </header>
+
+    <div class="dock"></div>
+
+    <div class="zoom-menu slip" role="menu" hidden></div>
+    <div class="kind-menu slip" role="menu" hidden></div>
+
+    <div class="ttip" role="tooltip"></div>
+    <div id="tip" class="tip slip" role="tooltip"></div>
+    <section id="pop" class="pop slip" hidden></section>
+    <div class="pal-scrim help-scrim" hidden></div>
+    <section id="help" class="help slip" hidden></section>
+    <div id="loading" role="status">
+      <svg class="loader" width="68" height="68" viewBox="-128 -128 1280 1280" aria-hidden="true">
+        <g class="loader-turn">
+          <path class="loader-piece is-output" d="M601 103L619 109L633 127L955 713L973 749L975 767L969 785L967 773L957 765L715 657L519 307L519 297L611 127L611 111Z" />
+          <path class="loader-piece is-prompt" d="M583 103L599 103L607 109L607 131L295 705L203 867L193 891L195 909L51 741L47 727L49 709L361 169L375 155L393 147Z" />
+          <path class="loader-piece is-goal" d="M707 661L733 667L959 769L967 777L967 787L961 795L949 801L249 931L217 929L209 925L197 909L197 883L287 723Z" />
+        </g>
+        <circle class="loader-point" cx="524.8" cy="557.8" r="78.2" />
+      </svg>
+    </div>
+  </body>
+</html>

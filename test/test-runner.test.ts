@@ -30,7 +30,7 @@ function fixtureRoot() {
   return root;
 }
 
-test("discovers current tests without fixtures, live e2e,", () => {
+test("discovers nested test files while excluding fixtures and live e2e files", () => {
   const root = fixtureRoot();
   try {
     assert.deepEqual(discoverTestFiles(root), ["test/a.test.ts", "test/nested/b.test.ts"]);
@@ -52,13 +52,9 @@ test("full, fast, and integration form one complete non-overlapping partition", 
   assert.throws(() => selectTestFiles(all, "turbo", integration), /unknown test mode/);
 });
 
-test("repository discovery includes formerly omitted tests and every integration entry", () => {
+test("repository discovery includes material-field tests and every integration entry", () => {
   const files = discoverTestFiles(repoRoot);
-  for (const file of [
-    "test/node-status.test.ts",
-    "test/card-document.test.ts",
-    ...INTEGRATION_TEST_FILES,
-  ]) {
+  for (const file of ["test/node-fields-materials.test.ts", ...INTEGRATION_TEST_FILES]) {
     assert.ok(files.includes(file), `missing discovered test: ${file}`);
   }
   const fast = selectTestFiles(files, "fast");

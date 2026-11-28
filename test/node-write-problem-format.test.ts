@@ -11,7 +11,7 @@ const problem = (reason: string, path = ".tent/Node/Node.md"): NodeWriteProblem 
   reason,
 });
 const group = (path: string, details: string[], omitted = 0) =>
-  `Tent: ${path} has problems:\n${details.map((detail) => `- ${detail}`).join("\n")}${omitted ? `\n${omitted} more problems: tent workspace check --json` : ""}\nFix them before you end this turn.`;
+  `Tent: ${path} has problems:\n${details.map((detail) => `- ${detail}`).join("\n")}${omitted ? `\n${omitted} more problems: tent check --json` : ""}\nFix them before you end this turn.`;
 
 test("problem formatter keeps unlimited output and complete structured diagnostics", () => {
   const problems: NodeWriteProblem[] = [
@@ -24,10 +24,11 @@ test("problem formatter keeps unlimited output and complete structured diagnosti
       reason: "Missing target",
     },
     {
-      category: "notice",
+      category: "issue",
+      kind: "missing-material-file",
       path: ".tent/Other/Other.md",
-      field: "resource",
-      resource: "./file.txt",
+      file: "./file.txt",
+      index: 0,
       reason: "Check material",
     },
   ];
@@ -37,7 +38,7 @@ test("problem formatter keeps unlimited output and complete structured diagnosti
     "\n\n" +
     group(".tent/Other/Other.md", [
       "unresolved-link: node-missing — Missing target",
-      "./file.txt — Check material",
+      "missing-material-file: ./file.txt — Check material",
     ]);
   assert.equal(formatNodeWriteProblems(problems), expected);
   assert.equal(formatNodeWriteProblems(problems, Buffer.byteLength(expected)), expected);
@@ -118,7 +119,7 @@ test("actual JSON byte measurement keeps fitting escaped problems whole and cuts
   assert.ok(measureBytes(oversized) <= 8192);
   assert.match(
     oversized,
-    /…\n1 more problems: tent workspace check --json\nFix them before you end this turn\.$/,
+    /…\n1 more problems: tent check --json\nFix them before you end this turn\.$/,
   );
   assert.doesNotMatch(oversized, /Later problem/);
   assert.doesNotMatch(

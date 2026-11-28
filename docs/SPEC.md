@@ -1,180 +1,266 @@
 # Tent Specification
 
-This is Tent's public contract: what Tent does, as seen through its files, CLI and hooks. The rules live in `src/core/`; the CLI and the plugin packages stay thin. Retired commands and fields are removed, not aliased. How a rule is implemented, such as caches, indexes and the files inside `.tent/.git`, is documented in the code beside it.
-
-The sections after the first follow the question each group of mechanisms answers: how things are kept, what a Node covers, how results are recorded, what the Agent is told, what a reader gets, how a project is mapped, how work is handed over, and the rest.
+This is Tent's public contract: what Tent does, as seen through its files, CLI, hooks and page. The rules live in `src/core/`; the CLI and the plugin packages stay thin. A workspace made by an earlier version is not read: delete its `.tent/` and set Tent up again.
 
 ## 1. Purpose and workspace
 
-Node, Role and Card are the only concepts. Tent keeps the context of a project's agent sessions as a graph: a Node records one thing in that context, a Role keeps a direction of work, and a Card hands one input to a Role. Normal work, answers, code edits, review and Git stay in the host conversation and the user's tools; ordinary tasks need no Role or Card. Tent has no managed Agent, session registry, task scheduler or background service.
+Tent turns the work a user and their agents do on a project into a context graph the user can read. The graph is a tree of Markdown Nodes that follows the structure every project has: goals, the results the project is for; prompts, the inputs its work is given; and outputs, what that work has produced. Each turn is kept with the session that made it, so the user can tell who did what. Work, answers, code edits, review and Git stay in the host conversation and the user's tools. Tent has no managed Agent, session registry or task scheduler.
 
-A workspace is a directory inside a Git repository that contains `.tent/`. Git is required. Its `workspaceId` in `.tent/settings.json` survives relocation; a missing or corrupt identity fails explicitly. Discovery walks up from the current directory and stops at a Git checkout boundary. From a linked worktree it follows the `.git` pointer to the main checkout's `.tent/`, so Node edits land in the main checkout. Ordinary material reads use the main checkout; Stop compares the originating checkout and matches coverage by its workspace-relative paths (§5). Submodules, nested clones and bare repositories do not inherit a parent workspace. `--workspace` overrides discovery.
+Tent does three things with the graph: it points Agents to the part of it they need, it records how it changes, and it shows it to the user (§8). Agents and the user edit, move and delete its files with their own tools.
 
-`tent new <workspace>` first runs `git init` in that directory if it is not already inside a Git repository, then publishes an empty `.tent/` with its own history. An existing repository or linked worktree is left unchanged. When initialization is needed, it prints `Initialized a Git repository in <root>` before `Created Tent`, with the actual root path. If Git cannot be found, it fails with `Tent needs Git; install Git, then run tent new <root>`. It never replaces an existing `.tent/`, edits project files or creates Nodes. It writes `.tent/.gitignore` containing `*`, so Git ignores the whole Tent without changing the project's Git exclude configuration. Deleting `.tent/` leaves the project working: builds, tests and project documents never depend on it. Project instructions stay in the project's own files, such as `AGENTS.md`.
+A workspace is a directory inside a Git repository that contains `.tent/`. Git is required. Discovery walks up from the current directory and stops at a Git checkout boundary. From a linked worktree it follows the `.git` pointer to the main checkout's `.tent/`, so every worktree shares one graph. The files a Node names are read in the checkout the command or the session is in, so a linked worktree is checked against its own files. A file that checkout lacks counts as missing only when no other checkout of the repository has it. Submodules, nested clones and bare repositories do not inherit a parent workspace. `--workspace` overrides discovery.
 
-## 2. Keeping things
+`tent init [<path>]`, in the current folder when no path is given, first runs `git init` in that directory if it is not already inside a Git repository, then creates an empty `.tent/` with its own history. It prints `Initialized a Git repository in <root>` before `Created Tent` when it had to initialize one, and fails with `Tent needs Git; install Git, then run tent init <root>` when Git cannot be found. It never replaces an existing `.tent/`, edits project files or creates Nodes. It writes two files that keep the graph out of the project's Git and inside the host's search: `.tent/.gitignore` containing `*` and entries for the history database and its sidecar files, and `.tent/.ignore`, which un-ignores everything under `.tent/` except the history database and its sidecar files for search tools that read ignore files. Deleting `.tent/` leaves the project working: builds, tests and project documents never depend on it.
+
+The graph is an Open Knowledge Format v0.3 bundle: every Markdown document under `.tent/` has YAML frontmatter with a `type`.
+
+## 2. The graph
+
+`.tent/` is an Open Knowledge Format v0.3 bundle: every Markdown file in it opens with frontmatter that has a `type`, and all of it can be read without Tent.
 
 ### Nodes
 
-A Node is a directory holding `<name>/<name>.md`. A directory without that file is a plain grouping folder. Placement gives the parent and child tree; the `node-…` id is the stable handle across moves and renames. The file name is the display name; a `title` field, if present, is kept aligned with it. Names must be valid Windows file names on every platform: `< > : " / \ | ? *`, a trailing dot, C0 control characters (U+0000–U+001F), DEL (U+007F), U+2028, U+2029 and the reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, `COM¹`–`COM³` and `LPT¹`–`LPT³`, with or without an extension) are rejected, and surrounding whitespace is trimmed.
+A Node is a directory holding one Markdown file, `<name>/<name>.md`. A Node whose directory is inside another Node's directory is that Node's child. The directory's name is the Node's name; it must be a valid file name on Windows, macOS and Linux. `tent node create` names the file after the directory; when a later rename leaves the two different, the directory's name counts. `id` is `node-` and six characters, given when the Node is created and never changed. Everything refers to a Node by its id, so the reference holds whatever the Node's name and place become. Files that are not Markdown may sit in a Node's directory beside its file, such as a PDF or an image the user gave; the body links to them by file name, and they move with the Node. Tent does not read them or keep their versions.
 
-`type` is required and is exactly `goal`, `prompt` or `output`; any other value makes the document an invalid Node, in retained versions too. Each type records a different source, and the Node is corrected against it: a `goal` records what the work is for, as the user wants it now; a `prompt` records what is given to get there, such as requirements, constraints, decisions with their reasons, references and ways of working; an `output` records what came out, as it is now. A prompt or output sits under the goal it serves. Coverage, reading and writing are the same for every type; `tent load` gathers prompts through goals, Stop names changed goals (§5), and `workspace scan` takes goals as a project's parts (§7). `description` is an optional one-sentence string; a non-string value is a document problem reported by `workspace check`. Form and topic go in `tags`: free text without path separators or line breaks, any number, no behavior. Unknown YAML fields survive every edit. Invalid identity or type data and duplicate ids are reported, never silently repaired.
+`type` is exactly `goal`, `prompt` or `output`:
 
-Record what will help later work: confirmed goals and constraints, decisions with their reasons, reference pointers, observed findings and facts about real results. A result that did not happen cannot be recorded. An undecided matter is asked in conversation or sent as a Card to the Role that decides it, and the settled result is recorded.
+- A `goal` is a result the user wants the project to reach and keep; it still holds when the work for it is done. Goals are the skeleton of the graph: the top level of `.tent/` holds one goal, the purpose of the project, and every other Node is under it. Only a goal has children.
+- A `prompt` is an input to the work on a goal: an instruction, a decision, a rule, a reference, source material or a plan. It sits under the goal it is for and applies to all work under that goal.
+- An `output` is what the work on the goal it sits under has produced, as it is now: a part of the workspace, a result, a finding or a known problem.
 
-`status` is `stable` or `deprecated` (OKF v0.2 §5.4); omitted means stable, and Tent never changes it on its own. OKF's `draft` counts as stable. An unknown value is kept and reported, and that Node supplies no coverage until it is fixed. Status belongs to one Node: the children of a deprecated Node keep their own. A deprecated Node stays readable and editable but drops out of current coverage. `node archive <id>` marks a subtree deprecated in one event; to bring a Node back, set its `status` again. `node delete` removes a subtree; it leaves materials and inbound links alone.
+The three types cover a project completely: anything recorded about it is a result to reach, an input to the work or something the work produced.
 
-### Reading and writing
+A piece of work is recorded by the same three: the result it is for is a goal, its brief or plan is a prompt, and what it produces is an output.
 
-Agents find, read and edit Node Markdown with the host's file tools. Text search belongs to those tools too. Tent's Node commands cover creation, structural changes and history: `node create`, `rename`, `move`, `archive`, `delete` and `history`.
+Each type has one source, and a Node is corrected against it: a goal against what the user wants now, a prompt against what was actually supplied, an output against the workspace. A goal with no output anywhere under it has produced nothing yet; nothing else in Tent marks progress.
 
-`node create` saves body, type, optional `--description`, `--resource`, repeated `--source` and tags together; `--id` fixes the new id, so a retry cannot create a duplicate. Later body and frontmatter edits happen directly in the file. Structural commands retain their conflict checks, and receipts identify the saved Node and workspace. Role and Card commands keep their own read and write contracts (§8).
+A Node's frontmatter holds `id`, `type` and, when the Node is about files, `files` (§3). The body opens with a paragraph that says what the Node holds; wherever Tent lists the Node it shows that opening, its line breaks turned to spaces and cut at 200 characters. Any other frontmatter field is left alone and changes nothing. A Node that is no longer wanted is deleted; its versions stay in history.
 
-`node create --draft <file>` consumes a scan draft (§7). Each create entry has a unique `ref`; `@ref` can name its parent or another entry in links and materials. The command saves only entries whose bodies have been written: it first fixes their ids in the draft, saves them, removes them from the draft and rewrites remaining references to the saved ids. An entry whose parent or linked entry still has an empty body, or that links a ref the draft does not hold, stops the batch before anything is written and names that ref. Retrying after an interruption creates the missing ids and skips those already saved, so it never duplicates a Node or loses a body. Saving the last entry deletes the draft and its report. This draft flow does not provide a general JSON batch write command.
+Tent stores no order: wherever it lists the Nodes under a goal, prompts come first, then goals, then outputs, each in the order they were created.
 
-Write receipts also give advice without changing anything stored. A newly declared whole Markdown file with several sections gets a hint to cite the sections the Node depends on.
+A Node refers to another with a Markdown link whose target is the id, as `[Sign-in](node-k2m9qa)`. Tent never rewrites a link, and an id written outside a link is plain text.
 
-Node mutation receipts also list `problems` for the Node documents that command actually wrote, using the same address, document and material checks as `workspace check`. They do not inspect unrelated Node bodies. The findings are advisory: the write stays saved, and a failure to inspect it is reported as a problem of that Node rather than a failed write.
+Record what a later session, or the user reading the graph, should start from: the goals, the prompts given to the work on them, and the outputs as they really are. A result that did not happen cannot be recorded. An undecided matter is asked in conversation, and the settled answer is recorded.
 
-### Native edits
+### Files
 
-Every Tent command that accesses the graph collects valid native Node edits before carrying out its command, except help, version, `tent new` and `card watch`. Help and version require no Tent and do not read or write its graph. Stop also collects the Node files edited during the turn (§5). Collection compares current files with their latest retained versions and records valid changes byte for byte. Invalid frontmatter is left untouched and reported, not recorded. Each collection keeps the bytes it sees, so intermediate edits between two collection points are not recoverable. Host file tools need no Tent write command.
+`tent node create <name> --type <type> --parent <node-id>` makes a Node, and is the only way to make one: it gives the id and writes the file with its `--body` and each `--file`. It never replaces a file that is already there. `--id` fixes the id, so a retry cannot make a duplicate. Without `--parent` it makes the top goal, and fails when there is one. This file is the only graph file Tent ever writes.
+
+Everything after creation is done to the files with the host's own tools: editing the body and frontmatter, renaming a Node by renaming its directory, moving it by moving its directory, deleting it by deleting its directory. Tent has no command for these and nothing to keep in step when they happen: links hold ids, and the files a Node is about are named from the Workspace root (§3).
+
+A Markdown file under `.tent/` that is not a valid Node — no id, an id another Node already has, an unknown type, a second Markdown file in one Node's directory, a Node under a prompt or an output, a second Node at the top level — is left untouched and reported by Stop (§5) and `tent check` (§9). It supplies no coverage until it is fixed.
 
 ### History
 
-Each save records the exact bytes of the changed Node, Role and Card documents as one immutable event in `.tent/.git/history.sqlite`; the project's own Git is never written. An event has an opaque 64-hex id, a time, an operation name and the ids it touched. A version `{commit, path}` names one document in one event. `node history <id>` pages a Node's versions across moves; `node history <id> --version <v>` takes a JSON object `{commit, path}` and prints that document's complete raw bytes after checking its Node id, including after a later move or deletion. Historical raw documents may contain retired fields; current Node validation still rejects them. An edit and its revert are two events. A save that changes nothing creates no event.
+Every Tent command that reads the graph, and the Stop hook, first records what changed since Tent last looked: each Node that was created, edited, moved, renamed or deleted becomes one event in `.tent/history.sqlite`, with the exact bytes before and after. A document with the same id at a new path is a move. An event has an id, a time and the ids it touched; history does not know which session made a change. Edits between two looks are one event, so an intermediate state is not kept. The Start hook does not read the graph and records nothing. The project's own Git is never written.
 
-### Safe writes and recovery
+`node history <node-id>` pages a Node's versions across moves and renames. `node history <node-id> --version <v>` prints that version's complete bytes, including after the Node was deleted.
 
-Tent writers share one on-disk mutation lock. A CLI write waits briefly for a busy lock, then names the lock it could not take; a live process is never evicted for age alone. A save files the bytes on disk into history before overwriting them, so a hand edit it replaces stays recoverable. Before changing files, a write records the exact before and after bytes of every affected file in a transaction journal. Files and the history database are not one transaction: the next Tent command settles an interrupted write to all old or all new before it reads anything. Bytes matching neither are external edits; they are kept and reported, and recovery never deletes unexpected content. A move or rename checks each document it rewrites against the bytes it planned from; if an editor saved in between, the whole operation is undone and the edit stays. Process termination is covered; what survives a power loss depends on the filesystem.
-
-Damaged or unsupported history fails explicitly.
-
-Caches under `.tent/.git/` only make reads faster: deleting them changes no result, and a missing or broken cache falls back to reading files. A cached file observation is reused only while the file's size, times and identity match and the file is older than one second, so an edit that keeps all of those can be missed.
+Recording an event is one database transaction: it reads the latest versions and appends the new ones together, so two sessions recording at once leave one line of history, and an interrupted one leaves nothing. No write needs several graph files to change together, so Tent keeps no lock over the graph, no journal and no recovery step. Damaged history fails explicitly. Caches under `.tent/temp/` only make reads faster: deleting them changes no result.
 
 ## 3. What a Node covers
 
-`resource` names a Node's primary material; ordered `sources` list other related materials. A material is a local file, directory, file-name prefix or Markdown section, a Node, Role or Card document, or a remote URI, which Tent never fetches. Materials say what a Node rests on; they do not prove ownership or a complete impact set.
+`files` lists the files, directories, file-name prefixes and Markdown sections a Node is about. Paths start at the Workspace root, in the document and at the CLI alike, with `/` as the separator: `src/auth/`, not `../../src/auth/`. A Node therefore keeps its files when it moves. A trailing `/` marks a directory. `path.md#Heading` names one Markdown section, from that heading to the next heading of the same or a higher level; an `.mdx` file has sections the same way.
 
-In stored documents, `./` and `../` resolve from the declaring file, a leading `/` resolves from `.tent`, and `file:` URIs are absolute; separators are `/`. At the CLI, new material paths start at the Workspace root and are stored document-relative. A trailing `/` marks a directory, and `./` declares a path that does not exist yet. A stored bare source is a description, whether or not a file of that name exists; only at the CLI does a bare path to an existing file become a file address. Ordinary files inside `.tent/` cannot be materials. `path.md#Heading` selects one Markdown section by its heading text: its version covers that heading through the next heading of the same or higher level, so edits elsewhere in the file do not count. A missing or duplicate heading makes the material unavailable.
+A Node covers the files its `files` match. For each file the most specific entry wins: an exact file or a section that actually changed first, then the nearest directory or prefix; equally specific matches all remain. Directory members come from the project's Git, so ignored files are never covered. Coverage does not depend on `type`, though in a mapped project the covering Nodes are the outputs (§6). Files inside `.tent/` cannot be covered.
 
-Workspace directory members come only from the project's Git; Tent creates no private Git ignore context and uses no unfiltered directory walk. A `file:` directory outside that repository remains an address: Tent checks that it exists but never lists its members. Stop considers only changes in this Workspace's Git repository.
+## 4. Reading the graph
 
-A local file, directory such as `src/api/`, or file-name prefix such as `src/flask/views*` supplies ordinary coverage through `resource` or `sources`. The most specific matching declarations win for each changed file: exact file references and references to a Markdown section that actually changed take priority; otherwise the nearest matching directory or prefix wins. Equally specific matches all remain. Coverage does not establish ownership, inherit rules from ancestors or depend on `type`. There is no `track` behavior. Invalid, duplicate-id and deprecated Nodes supply no current coverage. `description` is ordinary metadata and supplies none.
+Tent hands out pointers, never copied bodies: a name, a type, an absolute path and the opening of the body. Agents read the files themselves. There are three ways in.
 
-Markdown links, standard fields and bare `node-xxxxxx` tokens in a body relate Nodes to each other. Saves turn Node ids in links and materials into relative paths, and moves and renames rewrite the affected live links and materials, never historical Card input. A local body link must point to an existing file, or to an existing directory when it ends in `/`. `workspace check` reports unresolved links and missing materials. It does not look at links in Cards: a sent Card never changes, so nobody could fix one.
-
-## 4. Results
-
-Create a Node with `node create --type output` and the relevant `--resource` or `--source` when a reusable result needs its own document. Later changes are direct file edits. Its type does not mark another Node complete or grant different coverage.
-
-## 5. What the Agent is told
-
-Tent speaks at the two ends of a turn's work. Before a change, `tent load` points the Agent to the Nodes for the files it is about to change. At the end of a turn, Stop reminds the Agent once: it points to the Nodes that cover changed files or says that none does, names goals that changed, and reports problems in edited or listed Node documents. The Agent reads and maintains those files with the host's tools. When nothing needs recording, it says nothing about Tent.
-
-### Load
-
-`tent load <path>...` resolves each path from the current directory against the originating checkout, as Stop does, and lists the Nodes covering those files by §3's most specific rule, with every section reference counted as matching. It then lists the direct `prompt` children of each covering Node and of every `goal` above it, nearest first; a Node reached twice is listed once, and invalid or deprecated Nodes are left out. It collects native edits first and writes nothing else.
+**From a file.** `tent load <path>...` lists the Nodes covering those files, then the goals they are under, nearest first, each followed by the prompts directly under it. A covering Node that is a goal is the first of them.
 
 ```text
 These Tent Nodes cover <path>[, <path>…]:
-- <name> (<type>): <absolute path> — <description>
+- <name> (<type>): <absolute path> — <opening>
 
-Prompts above them, nearest first:
-- <name> (prompt): <absolute path> — <description>
+Above them, nearest first:
+- <name> (<type>): <absolute path> — <opening>
 ```
 
-A Node without a description drops ` — <description>`; with no prompts the second block is left out. With no covering Node it prints `No Tent Node covers <path>[, <path>…].` A path outside the Workspace fails with `<path> is outside the Workspace at <root>.`
+With no covering Node it prints `No Tent Node covers <path>[, <path>…].` and then the top goal and its prompts under the same `Above` heading. A path outside the Workspace fails with `<path> is outside the Workspace at <root>.`
 
-### Hooks
-
-Both plugins register only Stop. The host shell translates its Stop input and output envelope; Core decides changed paths, coverage and the notice. A Stop explicitly marked by the host as following a previous Stop stays quiet, so a turn is continued at most once. Stop reads no transcript and registers no session.
-
-Stop performs these steps in order:
-
-1. **Compare the checkout with its previous Stop snapshot.** The snapshot keeps HEAD and content digests for uncommitted files. Comparison considers paths changed in commits between the previous and current HEAD, together with the current uncommitted paths, and compares their contents. With no previous snapshot, count current uncommitted files. Snapshots live in the shared `.tent` temporary directory, one per checkout, so linked worktrees have separate baselines. Files inside `.tent` never count as project-file changes. Before finishing, Stop saves the new checkout snapshot, together with the Tent history position it saw and the reference problems it has reported. A Workspace outside a Git repository produces no Stop notice.
-2. **Select covering Nodes.** Read `resource` and `sources` from current Node frontmatter using §3's most specific matching rule. Reuse cached metadata only while the Node file remains unchanged. A section comparison reads only files changed this turn that have a section reference; unrelated material bodies are not read for coverage.
-3. **Collect direct Node edits.** Record valid Node files edited during this turn in history, and retain the edited documents' concrete format problems for the notice. Compare problem-bearing documents with this checkout's previous Stop observation: unchanged invalid bytes do not produce another notice. A recursive Stop also advances that observation while staying quiet. For Nodes selected in step 2 that were not edited, report only references to files or sections that no longer exist, once per Node and problem until the problem changes.
-4. **Name changed goals.** Read the Tent history since this checkout's previous Stop. A Node that is or was a `goal` and whose type, description, status or body changed, including creation, archiving and deletion, is named; moves, renames, tag changes and whitespace at the end of the body alone are not. History does not record which session made a change, so changes from other sessions in that window count too. Without a previous history position nothing is named.
-5. **Emit the notice.** Use the exact text below. Sections appear in this order, separated by one blank line: the covered Nodes, or the uncovered reminder when files changed and no Node covers any of them even counting every section reference; the changed goals; the problems. When all are empty, emit nothing. Node paths are absolute paths under the main checkout's `.tent`, including for a linked-worktree session. The notice contains pointers, without Node bodies, count limits, byte limits or truncation. The same state produces identical bytes.
+**From a Node.** `tent load <node-id>` lists that Node, what is directly under it, and what is above it in the same order as for a file.
 
 ```text
-Files changed this turn are covered by these Tent Nodes:
-- <name> (<type>): <absolute path>
+<name> (<type>): <absolute path> — <opening>
 
-Correct each against what it records: a goal against what the user wants now, a prompt against the decisions made, an output against the workspace. Record anything lasting the turn settled. Leave a Node that still matches as it is, and if nothing changed say nothing about Tent: a check that changed nothing is noise to the user.
+Under it:
+- <name> (<type>): <absolute path> — <opening>
+
+Above it, nearest first:
+- <name> (<type>): <absolute path> — <opening>
 ```
 
+**From a word.** Node files are plain Markdown under `.tent/`; the host's own search finds names, ids and text in them when it is given `.tent/` as its path. A search from the Workspace root skips `.tent/`, as it skips every directory whose name starts with a dot.
+
+A Node with an empty body drops ` — <opening>`. A block with nothing in it is left out. A Node reached twice is listed once. Invalid Nodes are left out. The same state produces identical bytes.
+
+## 5. Hooks
+
+Tent speaks at the two ends of a session's work. Both plugins register the same two events; the host shell translates each event's input and output envelope, and Core decides what is said.
+
+### Start
+
+When a session starts in a Workspace, and again after the host compacts or resumes it, Tent adds this to the session's context without starting a turn:
+
 ```text
-No Tent Node covers the files changed this turn. If the turn settled something a later session should start from — what the work is for, what was given to get there, or what came out — record it. Otherwise say nothing about Tent: a check that changed nothing is noise to the user.
+This project keeps its context in Tent, a graph of Markdown Nodes under <root>/.tent/: a goal is a result the user wants the project to reach and keep, a prompt is an input to the work on a goal, an output is what that work has produced.
+Top goal: <name>: <absolute path>
+When the user says what they want or settles a decision, write it into the graph before the turn ends, even when no file changed.
 ```
 
-```text
-These goals changed this turn:
-- <name>: <absolute path>
+Start reads only the top level of `.tent/`. With no Node yet, the second line is `No Nodes yet.` Outside a Workspace it adds nothing.
 
-A goal changes only when the user's will does. If the user has not been told, tell them what changed and why. If the edit only made the goal fit the work, undo it and tell the user the work differs from the goal. Leave an edit you did not make; another session answers for it.
-```
+### Stop
+
+At the end of a turn Tent records what the turn did and speaks only when a Tent file has a problem. Otherwise it says nothing, so the turn ends where the Agent ended it.
+
+1. **Find what changed.** Compare the checkout with its snapshot from the previous Stop: paths changed in commits between the two HEADs, together with current uncommitted paths, by content. Each checkout has its own snapshot, so linked worktrees do not see each other's changes. A session belongs to the checkout it started in, wherever its shell has moved since. Files inside `.tent/` never count as project changes.
+2. **Record the graph.** Changes to Nodes since Tent last looked go into history (§2). A document's problems are reported once, and again only after it changes.
+3. **Record the turn.** When files or the graph changed, the turn is kept in history: its time, the checkout, the session (§7) with the host's title for it at that moment, each changed path with the Nodes that cover it (§3), the graph events no turn has taken yet, and the last thing the Agent said to the user when the host hands that to the hook. An event belongs to one turn, and a change to the session whose Stop first sees it. A Stop the host marks as following a previous Stop adds to the same turn and keeps that turn's last message when it has one, so what the Agent told the user is not replaced by what it said after Tent spoke. A turn that changed nothing leaves no record.
+4. **Emit the notice** when a document has a problem:
 
 ```text
-These Tent Node files have problems:
+These Tent files have problems:
 - <absolute path>: <problem>
 ```
 
-6. **Meet the speed guardrail.** On a repository of 7,570 files, Stop adds at most 600 ms when few files changed and two seconds when all did. Each host's acceptance figure is the median of eleven adjacent alternating pairs of a Hook command and a bare `node` start. Keep the raw pairs and outliers. Measure project and actual-graph copies under `.scratch`; an overrun is reported before changing semantics to reduce time.
+On a repository of 7,570 files, Stop adds at most 600 ms when few files changed and two seconds when all did, and Start adds at most 100 ms. Each figure is the median of eleven adjacent alternating pairs of a hook run and a bare `node` start, measured on each host.
 
-When neither an old section fingerprint nor old document text is available, a section is not counted as changed; whole-file and directory declarations can still supply coverage. Only changed files with section references are opened. Without a section record, use the previous checkout snapshot's HEAD text only when the file was clean in that snapshot; the first Stop uses the current HEAD. Previously dirty files without a section record remain unknown.
+## 6. Mapping a project
 
-## 6. What a reader gets
+`tent scan --draft <file>` reads an existing project and writes a draft of its parts, with the evidence beside it in a file ending `.report.json`. A part is a group of files that are worked on together; each becomes an `output` whose `files` cover them. Parts follow the project's directories. The project first splits along its top-level directories. After that the largest part holding more than twenty files an Agent would read splits along its subdirectories that hold five such files or more, then along file-name prefixes that three or more files share, and what is left stays with the directory; tests, generated and vendored files, lockfiles and binary assets do not count toward that size. Prose with no such prefixes splits along files that change together in history. Splitting goes on, largest part first, until every part holds twenty such files or fewer or no further split keeps the map within two hundred parts; a split that would pass two hundred is skipped and its part stays whole. A part with no evidence to split it stays whole and is named in the receipt. History is the commits that change fifty files or fewer; a commit with no parent in the visible history is a snapshot of the project and counts as no change. The scan reads file names and Git history only: it runs no model and no project code, and parses no source.
 
-Tent hands out pointers, never copied bodies. Before files change, `tent load` lists the Nodes that cover them and the prompts that apply; after, Stop lists the Nodes covering the changed files (§5); taking a Card prints its task and where each source is now (§8). Agents read Node, Role and Card files with the host's tools.
+The Agent then writes what the scan cannot know: the top goal, from the project's own documents; the goals the parts serve, each part placed under the goal whose work produced it; and the prompts those documents and the history give. `tent node create --draft <file>` saves every entry whose body has been written and leaves the rest in the draft, so an interrupted mapping continues where it stopped; saving the last entry deletes the draft and its report.
 
-## 7. Mapping a project
+In a Workspace that already has Nodes, `tent scan` creates no draft. It reports tracked files no Node covers, and outputs holding more than twenty such files whose split would keep the map within two hundred outputs, together with how they could split; an output keeps an intended size with a line `allow:part.oversized` in its body. Clean output is silent with exit 0; findings exit 1. `--json` has every fact.
 
-In an empty Workspace, `workspace scan` reports facts for planning parts from the current checkout: coverage, directory imports and cycles, generated directories, file-name groups and guidance files. It runs no model and changes no Node content; like other CLI invocations it first collects native edits. A workspace that is not a Git checkout fails. Text output is a short overview with `+N more` counts; `--json` has every fact. Guidance files are the usual project documents (README, AGENTS, CLAUDE, CONTRIBUTING, ARCHITECTURE, DESIGN and the like, `.cursor/rules`) and Markdown or text under top-level `docs/` or `doc/`. `package.json` entry points and Claude Code and Codex plugin manifests mark product boundaries even where there is no parseable code.
+## 7. Sessions
 
-`workspace scan --draft <file>` writes an editable map draft and a JSON Lines report beside it whose name ends `.report.json`. It refuses to overwrite either file, and writes the report first, so a draft always has its report. Each proposed part is a `goal` with an empty body and a `resource` pointing to its directory, file-name prefix or files, without a tracking field. Every real directory layer becomes a part, with parents and children, whatever its files are. A part's size counts the files an Agent reads: code, prose, data and configuration. Tests, generated and vendored files, lockfiles and binary assets do not count. Assets such as images, audio, video, fonts, PDFs and archives are known by their extension, a file with any other extension by a NUL byte in its first 8 KiB; they stay in their directory's part. Leaf parts aim at ten counted files or fewer. A large directory splits along its subdirectories; then code splits by load-time imports and file-name stems, and other text by shared file-name prefixes and then by files that change together in history. Only `module-load` imports group files, and text and asset layers never take code from the part its imports put it in. Generated files and adjacent tests stay with their source. A separate test tree becomes a Tests part, a top-level `docs/` or `doc/` tree is named Docs, and loose root files become Root files; when more than ten of them count, groups with a shared prefix or history become parts of their own first. Tent never splits by numbering or size alone: a large part with no evidence to split it stays whole, and the printed receipt warns `Large part with no split Tent can see: <path> (<n> files). Split it into the units this project uses, such as chapters or episodes, or keep it whole.` The report records each part's files, tests, co-changing parts, history and findings. The Agent adjusts names and boundaries, writes useful bodies and saves them with `node create --draft <file>` (§2); empty-body Nodes never enter the graph.
+A session is one conversation in a host: a Claude Code session, a Codex thread or a DeepSeek Harness session. Tent knows a session by its host and its id, and shows it by the host's own title for it. Switching sessions is the user's own act; Tent has no names of its own for sessions and nothing an Agent does to get one.
 
-When the Workspace already has any Node, `workspace scan` creates no draft and reports only map problems. Every current goal that covers files is a part, and each file belongs to its most specific matching part by ordinary file, directory and prefix coverage, without ownership rules. A prompt or output that names files still covers them for `tent load` and Stop but is not a part, so those files stay with their goal. Findings name the involved Nodes and files, with import and co-change evidence and one suggested fix. Clean text output is silent with exit 0; findings produce exit 1. `--json` returns the report fields together with `parts`: the report includes the findings and `partFacts`, with each part's files, counted `textFiles`, `testedBy` and `coChanges`; `parts` is a tree whose entries contain `name`, `path`, `files` and `children`. Tracked files no part covers are reported as `map.uncovered`; there is no separate unowned-code finding. Import extraction uncertainty is reported rather than guessed.
+Tent reaches sessions through cross-agent, a separate tool that lists the sessions on the computer and sends a message into one of them, waking it when it is idle. Tent depends on it. When it is not installed, `tent view` prints one more line, `cross-agent is not installed, so comments and explain requests cannot be sent; install the plugin cross-agent@cucai.`, and the page says the same in its own language. Nothing else changes.
 
-The report uses the latest 300 first-parent commits and these rules:
+The Stop hook asks cross-agent for the title of the session it runs in and keeps it with the turn; a session cross-agent cannot name is kept without a title.
 
-- `map.uncovered`: tracked files no goal covers;
-- `part.oversized` and `part.skewed`: a leaf part with at least 20 counted files, counted as in the draft, that holds more than 20% of the project's, or more than three times the median of its other non-empty siblings, and has at least two groups of three or more such files, by subdirectory or file-name stem, that could split;
-- `deps.cycle`: two parts, neither inside the other, load each other, with at least three imports in the smaller direction and at least 10% of the larger, not counting tests or `index` barrel files;
-- `history.always-together`: two parts share at least five commits, at least 90% of the less-changed one's, with lift of at least two; commits touching more than 50 files are left out;
-- `history.generated-apart`: the same, where one part is mostly generated files.
+The sessions of a Workspace are the sessions that made a turn in it, newest turn first. While the page is open it lists the sessions working in the Workspace root or below it through cross-agent every five seconds. A session listed there takes its name from the list; one that is not keeps the title kept with its last turn that has one. A session is running when it is in a turn, or when it is a Claude Code session whose process runs.
 
-A Node keeps an intended exception with a line `allow:<rule>` in its own body. A pair rule also needs a link to the other Node on that line. `map.uncovered` cannot be excepted.
+The user can remove a session from the list. It is kept out, with the time it was removed, in `.tent/sessions.json`, and comes back when it makes a turn after that time.
 
-Imports are read from TypeScript, JavaScript, Python, Go, Rust, Java, C#, C, C++ and PHP source as written, without running code, compilers or build tools. Each import is classed as `module-load` (loads when the file loads), `deferred` (inside a function), `type-only` or `compile-time` (Rust, Java, C#, C/C++ and PHP name dependencies). A name the extractor cannot resolve to one local target is reported, never guessed; a PHP include that depends on the runtime include path links each existing candidate, marked uncertain. What each language's extractor follows, and where it stops, is documented with its code and tests.
+Every delivery goes to one session: a comment or a request to explain a turn (§8). Tent hands it to cross-agent as from `Tent`, with no reply line, and keeps whether it was delivered. One cross-agent could not deliver keeps why: no such session, Claude Code not installed or not signed in, no DeepSeek Harness running, the session cannot receive messages now, cross-agent not installed, Tent stopped before sending, no session to send it to, or another reason in cross-agent's own words. The page names the reason in its own words and shows cross-agent's text only for another reason, when the pointer rests on it. A delivery that failed is never passed on by itself; the user can send it again, to the same session or another.
 
-`workspace check` reports broken links, invalid or missing materials, missing sections, and Node files that disagree with retained history (`node-git-mismatch`), and lists documents it could not inspect. It exits 1 when there is anything to report. It checks that things exist, not whether they are still right.
+## 8. The page
 
-## 8. Handing work over
+`tent view` serves a page that shows the graph to the user, prints its address and opens it in the browser; `--no-open` only prints it. The server listens on the loopback interface, and every address carries a token. The port and the token are chosen the first time and kept for the Workspace, so the page's address stays the same from one run to the next and can be bookmarked; when the port is taken, another is used and printed. It runs until it is interrupted.
 
-### Roles
+`tent view --output <new-file>` writes the page with the graph as it stands into one HTML file that opens in a browser on its own; the page's `Save as file` button saves the same file from the browser. The file shows what the page shows at that moment: the Nodes with their text, the turns and the sessions. Writing a comment, asking for an explanation and opening a file are done on the served page.
 
-A Role is one document at `roles/<role-id>.md` with `type: role`, an id and an optional title. It holds a direction of work, its boundaries, its way of working and links to Nodes; shared facts stay in Nodes. Selecting a Role is explicit: reading it binds no session, claims nothing and repairs nothing, and a new conversation can read the same Role to pick up its direction. `role create` makes one; after that its file is read and edited with the host's own tools, and Tent history keeps only the versions Tent writes. `role delete <role>` removes the document for good; its id is never reused. A Card waits on a Role while it is pending for it, taken by it and not yet returned, or returned to it and not yet collected. Deleting a Role is refused while a Card waits on it, and the refusal lists those Cards; `workspace check` reports a Card that waits on a Role that is deprecated or gone.
+The page shows one thing, the tree of §2, at one moment. The moment is now unless the user moves it: every event in history is a moment the page can show, rebuilt from the versions recorded up to it. While the page is open the server watches `.tent/`, records each change as it happens and sends it to the page, so the tree follows the work as it is done.
 
-### Cards
+While the page is open, a Node whose files have just changed shows it for a few seconds. Who changed them appears when the turn ends, with the turn.
 
-A Card is one document at `cards/<card-id>.md` with an optional title, ordered `sources`, a `target` Role, an optional `returnTo` Role and the task as its body. Creation publishes it at once; there are no Card drafts. Sources are addresses: a Node, one section of it as `node-xxxxxx#Heading`, a Role, a Card, a Workspace path, a URI or descriptive text. Tent checks that Node and Role sources exist when the Card is created and copies nothing from them; the receiver reads them with its own tools. `card create` warns, without changing what it stores, when a selected heading is missing or an explicit path source (starting `./`, `/` or `.tent/`) names nothing that exists. A Card records no sender. A Card records one task and is not edited after it is sent: to change a task or its Role, cancel it and send a new one, and keep requirements that change in Nodes. Its first publication stays in history.
+The page is given what an Agent is given: each Node's id, type, name, parent, opening and files. It marks a goal that has no output anywhere under it. A body, an earlier version or a file kept beside a Node is fetched when the user opens it, and the page can search the text of every Node. A file is shown by the browser's own viewer when the browser has one; otherwise the page offers to open it with the system's program for it. Tent converts nothing.
 
-A Card is `pending`, then `consumed` when its target Role takes it. With `returnTo` it goes on to `returned` when the receiver returns a result, and to `closed` when the `returnTo` Role takes that result. Without `returnTo`, consumed means complete; with it, returned means complete and closed means the result was collected. `card take <id> --role <role>` receives a pending Card, or collects a returned one, under the mutation lock; repeating the same take is a replay that grants no second execution. Taking a Card prints its task and, for each source, a name and where it is now: a Node source follows the identity it had when the Card was published, so a renamed or moved Node is still found and a deleted one is marked by its id, never by whatever Node now has its path; a path that names nothing is marked too. `card return <id> --role <role> --result <text>` records a result of one line and at most 200 characters; details go in Nodes, whose ids may appear in it. Returning the same text again is a replay; different text is rejected. A Card shows delivery state only: no progress, goal counts or output lists are derived from it.
+The page lists the sessions of the Workspace (§7), each with whether it is running and its latest turn. At the top right each session is a small face in its colour, with its eyes open while it runs and shut while it does not; nothing else about the face follows its state. Resting the pointer on a face shows the session's title, its host and whether it is running, and its × removes the session from the list. The page does not change the graph.
 
-A Role's pending Cards queue in publication order. `card list --role <role>` shows what waits for that Role: Cards to take, then returns it owes, then results returned to it; with `--state` it lists the Cards in that state that name the Role. `card deprecate <id>` cancels a Card, even after it was taken, keeping what was received; to change a task or its Role, cancel the Card and send a new one. Lists leave deprecated Cards out unless asked, and taking one still works and says it was cancelled. `card watch --role <role> [--timeout <seconds>]` waits until a pending Card for that Role, or a result returned to it, exists, then prints one line per Card: the command to take a pending Card, or the result of a returned Card; it exits 0 with input, 2 on timeout and 1 on error, and receives nothing itself.
+The user changes the graph by leaving a comment and writing what they want. A comment is on a Node as a whole, on several Nodes selected together, on a passage of a Node's text, or on a file the Node shows: one kept beside it or one it names in `files`. When the page shows the file itself, the comment can mark a place in it. A comment is the one thing Tent puts in front of an Agent unasked, in full, and each is written like this:
+
+```text
+On <name> (<type>): <absolute path>
+> <the selected passage, each line after ">">
+<the user's words>
+```
+
+A comment on several Nodes the user selected together lists them:
+
+```text
+On these Nodes:
+- <name> (<type>): <absolute path>
+- <name> (<type>): <absolute path>
+<the user's words>
+```
+
+When the selection includes something the user drew, the comment carries a picture of that part of the page, the tree with the drawing over it. It names the Nodes selected, or, when only drawings are selected, the Node nearest to each:
+
+```text
+On these Nodes:
+- <name> (<type>): <absolute path>
+> <absolute path of the picture>: this part of the page, with what the user drew
+<the user's words>
+```
+
+With one Node the first line is `On <name> (<type>): <absolute path>`. The picture is a PNG of at most 1568 pixels on its longer side, drawn in the light theme at a size where every name in it reads. It is kept under `.tent/temp/` and deleted a day after its comment is delivered.
+
+The user can also paste pictures into a comment. Each is kept like the picture above and has its own line before the user's words: `> <absolute path of the picture>: a picture the user attached`.
+
+When a comment's selection includes a picture the user put on the page, the comment carries that picture too. It is kept like the pictures above and has its own line after the picture of the page: `> <absolute path of the picture>: a picture the user put on the page`.
+
+A comment on a file has the file in place of the passage, with the place the user marked:
+
+```text
+> <absolute path of the file>
+> <absolute path of the PDF>, page <n>
+> <absolute path of the image>: the point <x>% across, <y>% down
+> <absolute path of the picture>: the image around that point, with the point marked
+> <absolute path of the image>: the area <left>%–<right>% across, <top>%–<bottom>% down
+> <absolute path of the picture>: that area
+> <absolute path of the video>: at <h:mm:ss>
+> <absolute path of the picture>: the frame at that time
+> <absolute path of the audio>: at <h:mm:ss>
+> <absolute path of the text file>, lines <first>–<last>:
+> <the selected lines, each after ">">
+```
+
+A point is where the user clicked on an image and an area is what they dragged, in whole percent of the image's width from its left edge and of its height from its top edge. A time is where the video or audio stood when the comment was written. A single selected line reads `line <n>:`. A page is the number the user gave for a PDF. For an area, a point or a moment of a video, the comment also carries a picture of it, cut from the file by the page.
+
+Each comment has one recipient session, chosen when it is written: by default the session whose latest turn changed one of its Nodes, else the session of the latest turn. The user writes any number of comments and sends them together. Tent sends one package to each recipient, its comments in the order they were written:
+
+```text
+The user left these comments on the graph:
+
+<comment>
+
+<comment>
+
+Do what each asks: correct the Node or the work, and tell the user what you did.
+```
+
+The pictures a package's comments carry go with it as files. Each comment names the session it goes to, which the user can change while writing it, and Submit sends all the comments written. On its Node the page shows each comment as being sent to its session, as delivered to it, or as not delivered with the reason and the choice to send it again or to another session. A delivered comment stays until the user has seen it: it goes when the user closes its Node, or when the page opens again after showing it delivered. One whose Node changed after it arrived shows as handled, with the changes since. Comments live under `.tent/temp/` and are not part of the graph or its history; a delivered comment and its pictures are deleted a day later, and one left being sent when the page stopped counts as not delivered.
+
+The page shows each turn Stop recorded (§5): when it ended, which session made it, what the Agent last said, and on the tree the Nodes that cover the files it changed and the Nodes it changed. The user can ask about a turn. The request goes to the session that made the turn, or to another the user picks, as a delivery of its own (§7), and reads:
+
+```text
+The user asks what this turn did: <turn id>, <time>
+- <path>
+- and <n> more
+Explain it to them with `tent explain <turn id> --message -`: Markdown on stdin, each Node you mention linked as [name](node-id).
+```
+
+It lists at most twenty paths; the `and <n> more` line appears only when there are more. The explanation is kept with the turn, and explaining again replaces it; the page shows it in the turn's card with the Nodes it links marked.
+
+Under the tree lies a timeline of what happened to the Nodes. Time runs left to right with long pauses drawn short: the space between two moments grows with the square root of the time between them, and no pause takes more than six hours' space. Each point is one Node added, changed or removed, in the colour of the session that did it, grey when no session is known: solid when added, faint when changed, an outline when removed. A Node changes when its body changes or when project files its `files` cover change; moving it under another parent or renaming it is not a change by itself. Within one stretch of work, broken at pauses, a Node has at most one point, showing what the stretch left: a Node added and then changed shows as added, a Node changed several times shows how many times, and a Node added and removed again does not show. A turn that touched ten Nodes or more is one point instead, named after the most important of them with how many others it touched. The most important is an addition before a removal before a change; among additions a goal comes before a prompt before an output; among changes the Node changed more often comes first, then goal, prompt, output. Under the points run the dates, with a mark where the user last looked. At the bottom an overview holds the whole history with a frame the user drags to choose the stretch the timeline shows. Files no Node covers and the turns themselves are not on the timeline.
+
+Where points would sit too close to tell apart, they gather into one larger point that grows with how many it holds. Points join in order of how close they sit, so zooming out only gathers groups further and never splits one to regroup it, and zooming in undoes the same steps. While the user zooms, the points of a pair slide toward each other or apart with the zoom; when the zoom stops, each pair settles fully together or fully apart. A gathered point takes the colour of the session with the most changes in it, the latest of them on a tie, grey only when no session made any; it is solid when it holds an addition, an outline when it holds only removals, and faint otherwise. Resting the pointer on a point shows at once its Node, the Node's type, whether it was added, changed and how many times, or removed, its session and when, and outlines the Node on the tree in the session's colour without moving the canvas. On a gathered point it shows its sessions, up to three of its Nodes with additions first, then removals, then changes, how many more there are, and how many changes it holds from when to when, and outlines all its Nodes. When the page opens with points too close to tell apart, the timeline zooms in until they stand apart and rests on the present.
+
+Where a point stands at least about 22 pixels from its neighbours, it shows as its session's face, about 14 pixels across, its eyes open while the session runs: solid when added, faint when changed, and the head's outline with its eyes when removed. It fades back to a point once its neighbours come within about 18 pixels, so it does not flicker near the line. A point with no session and a gathered point stay points.
+
+Zoomed out until names are too small to read, every goal keeps its name and the prompts and outputs under it are left out, counted beside it as `+N`; a Node that is lit or selected keeps its name in place. The tree keeps its layout, so what is left out leaves its space.
+
+Clicking a point opens its card above the timeline, joined to the point by a line: the session and when, what the Agent last said in the turn the point stands for (the one that added the Node, last changed it or removed it), folded to a few lines until opened, and the Node with whether it was added, changed and how many times, or removed. The Node leads to it on the tree while it is still there. A point for a whole turn lists the Nodes it touched, each with its change, open when there are six or fewer. The card selects its Nodes on the tree and can have that turn explained; the request then shows as being sent to its session, as delivered to it, or as not delivered with the reason and the choice to send it again or to another session. When the explanation comes, the card plays it part by part. Clicking the point again closes the card. Clicking a point that holds others zooms the timeline in until they stand apart. Opening a session in the list of sessions fades the other sessions' points.
+
+Under the toolbar the page says what it shows besides the present tree, each with the one button that ends it: what is lit and why, whether a type, a search, Nodes the user picked, comments, an opened point or a turn; and an earlier moment, which End also leaves. Comments written and not yet submitted wait beside the sessions at the top right, with the button that submits them.
+
+The tree is laid out automatically. By dragging, the user can change the order of the goals under a goal and the side of the top goal a branch grows on; the layout arranges everything else around that choice. The order and the side say nothing about the graph. The user can also draw and write on the canvas around the tree. The order, the sides, the drawings and the writing are kept in `.tent/canvas.json`, which is not part of the graph or its history. An Agent sees a drawing only in the picture a comment carries.
+
+The user can put pictures on the page, pasted or dropped onto it. A picture lies under the user's strokes and words, so it can be drawn on. Its file is kept under `.tent/canvas/`.
 
 ## 9. Everything else
 
-### Plugins and Skills
+`tent check` reports documents that are not valid Nodes (§2), ids that no Node has, and `files` entries that match nothing. It exits 1 when there is anything to report. It checks that things exist, not whether they are still right.
 
-One build makes the Codex and Claude Code packages from the same CLI, four Skills, references and this specification; each host gets a thin shell for its manifest, hook definitions and launcher. Each Skill serves one moment: `tent-init` creates a Tent and maps a project, `tent-load` gathers the Nodes for a change before it is made, `tent-save` records what work settled and corrects Nodes against their sources, and `tent-role` takes on or keeps a Role and hands work over with Cards. Command details live in references read on demand, and apart from mapping a project, no Skill asks for a fixed reading order, and none asks for a per-turn Node count or a full-tree pass. The plugin runs from its installed path, keeps no graph data in the plugin cache, installs no global hook copies and configures no MCP server. Building, installing, trusting the hooks and real event delivery are separate checks; a package being present proves none of the others.
+`tent export --output <new-directory>` records pending changes, then copies the graph with its history to a new directory. Caches, comments and other working files are left out.
 
-### Build identity
+One build makes the Codex and Claude Code packages from the same CLI, two Skills, references and this specification; each host gets a thin shell for its manifest, hook definitions and launcher. `init` sets Tent up and maps a project, and `graph` reads the graph before a change and records what work settled; a host shows them under the plugin's name, as `tent:init`. The plugin runs from its installed path, keeps no graph data in the plugin cache and configures no MCP server. Installing, trusting the hooks and real event delivery are separate checks.
 
-`tent --version` prints the version, commit and build time; `tent version --json` returns `version`, `commit`, `builtAt`, `dirty` and `runtimePath`. A built CLI carries its identity wherever it is installed. This is local provenance, not an update check.
-
-### Export
-
-`tent workspace export --output <new-directory>` copies the whole graph, with its history, Roles, Cards and other retained files, to a new directory under the Workspace's `output/` or `.scratch/`, under the write lock so the copy is one version of the graph. Tent's own locks, temporary files and caches are left out; any other file under `.tent/` is copied as it is. Materials outside `.tent/` are not copied: the export lists them in `externalNotPacked`, and bare or invalid ones in `unresolvedMaterials`. An unreadable document, invalid history or a missing local material referenced inside `.tent/` stops the export and leaves nothing behind. Like other commands it first collects native edits; the copy itself never changes the source.
+`tent --version` prints the version, commit and build time; `tent version --json` adds `dirty` and `runtimePath`.
