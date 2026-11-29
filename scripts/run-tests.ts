@@ -36,6 +36,7 @@ export const INTEGRATION_TEST_FILES = Object.freeze([
   "test/sqlite-safety.test.ts",
   "test/stop-hook.test.ts",
   "test/stop-snapshot.test.ts",
+  "test/stop-turn-credit.test.ts",
   "test/workspace-init.test.ts",
   "test/workspace-draft.test.ts",
 ] as const);

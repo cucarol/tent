@@ -4,11 +4,13 @@ import fs from "node:fs/promises";
 import type { Dirent } from "node:fs";
 import path from "node:path";
 import { durableReplace } from "./durable-file.js";
+import { headChanges, observeHeadLog, type LogPosition } from "./head-moves.js";
 import { repositoryCommand as git } from "./repository-command.js";
 
 type GitSnapshot = {
   head: string | null;
   dirty: Record<string, string | null>;
+  log?: LogPosition;
   nodeProblems?: Record<string, string>;
 };
 const normalized = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
@@ -267,7 +269,7 @@ function parseStatus(output: string) {
   return { head, dirty: new Set([...dirty].filter(eligible)) };
 }
 
-async function observeGit(root: string, previous: GitSnapshot | undefined) {
+async function observeGit(systemRoot: string, root: string, previous: GitSnapshot | undefined) {
   const observation = git(root, [
     "status",
     "--porcelain=v2",
@@ -282,8 +284,24 @@ async function observeGit(root: string, previous: GitSnapshot | undefined) {
   const early = hashWorker(root);
   try {
     const { head, dirty } = parseStatus(await observation);
+    const log = await observeHeadLog(root);
     const candidates = new Set([...dirty, ...Object.keys(previous?.dirty ?? {})].filter(eligible));
-    if (previous && previous.head !== head) {
+    // Read even when HEAD ends where it began: a conflict may have been settled on the way.
+    const own =
+      previous?.log && log
+        ? await headChanges(
+            path.join(systemRoot, "temp"),
+            root,
+            log.log,
+            previous.log,
+            previous.head,
+            head,
+          ).catch(() => undefined)
+        : undefined;
+    if (own)
+      for (const file of [...own.made, ...own.removed, ...own.decided])
+        if (eligible(file)) candidates.add(file);
+    if (!own && previous && previous.head !== head) {
       const empty = createHash((head ?? previous.head)!.length === 64 ? "sha256" : "sha1")
         .update("tree 0\0")
         .digest("hex");
@@ -312,15 +330,15 @@ async function observeGit(root: string, previous: GitSnapshot | undefined) {
     if (working.status === "rejected") throw working.reason;
     const before = tree.value;
     const digests = working.value;
-    const current: GitSnapshot = { head, dirty: Object.create(null) };
+    const current: GitSnapshot = { head, dirty: Object.create(null), log: log?.position };
     const files: string[] = [];
     for (const file of candidates) {
       const value = digests.get(file)!;
-      const baseline =
-        previous && Object.prototype.hasOwnProperty.call(previous.dirty, file)
-          ? previous.dirty[file]
-          : (before.get(file) ?? null);
-      if (value !== baseline) files.push(file);
+      const wasDirty = !!previous && Object.prototype.hasOwnProperty.call(previous.dirty, file);
+      const baseline = wasDirty ? previous.dirty[file] : (before.get(file) ?? null);
+      const rewritten =
+        own?.moved.has(file) && (own.made.has(file) || (dirty.has(file) && !wasDirty));
+      if (value !== baseline || rewritten || own?.decided.has(file)) files.push(file);
       if (dirty.has(file)) current.dirty[file] = value;
     }
     return { current, files };
@@ -339,7 +357,7 @@ async function snapshotFile(systemRoot: string, checkoutRoot: string) {
 export async function settleStartBaseline(systemRoot: string, checkoutRoot: string) {
   const { root, filename } = await snapshotFile(systemRoot, checkoutRoot);
   if (await stat(filename)) return;
-  const { current } = await observeGit(root, undefined);
+  const { current } = await observeGit(systemRoot, root, undefined);
   await fs.mkdir(path.dirname(filename), { recursive: true });
   // Linked into place only if still absent, so a session starting at the same time keeps the baseline it took first.
   const temporary = `${filename}.${randomUUID()}.start`;
@@ -365,7 +383,7 @@ export async function observeStopChanges(
 }> {
   const { root, filename } = await snapshotFile(systemRoot, checkoutRoot);
   const previous = await load(filename);
-  const observed = await observeGit(root, previous);
+  const observed = await observeGit(systemRoot, root, previous);
   const baseline = previous ?? { head: observed.current.head, dirty: {} };
   let baselineFiles: Map<string, string> | undefined;
   return {
