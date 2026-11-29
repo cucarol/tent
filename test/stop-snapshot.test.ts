@@ -6,7 +6,7 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { syncBuiltinESMExports } from "node:module";
-import { observeStopChanges } from "../src/fs/stop-snapshot.js";
+import { observeStopChanges, settleStartBaseline } from "../src/fs/stop-snapshot.js";
 
 const execute = promisify(execFile);
 const scratch = fileURLToPath(new URL("../.scratch/stop-snapshot/", import.meta.url));
@@ -48,6 +48,21 @@ async function fixture(t: TestContext) {
   }
   return { root, checkout, system, write, commit, stop };
 }
+
+test("a session start gives a new checkout its baseline, so the first turn's commits count", async (t) => {
+  const f = await fixture(t);
+  await f.write("old.txt", "base");
+  await f.write("dirty.txt", "before");
+  await f.commit();
+  await f.write("dirty.txt", "before the session");
+  await settleStartBaseline(f.system, f.checkout);
+  await f.write("made.txt", "by the turn");
+  await f.commit();
+  assert.deepEqual(await f.stop(), ["made.txt"]);
+  await f.write("later.txt", "next session");
+  await settleStartBaseline(f.system, f.checkout);
+  assert.deepEqual(await f.stop(), ["later.txt"]);
+});
 
 test("Git first Stop compares dirty content, repeats stay silent, and settling is deferred", async (t) => {
   const f = await fixture(t);

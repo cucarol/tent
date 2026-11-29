@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import type { Dirent } from "node:fs";
 import path from "node:path";
@@ -329,6 +329,30 @@ async function observeGit(root: string, previous: GitSnapshot | undefined) {
   }
 }
 
+async function snapshotFile(systemRoot: string, checkoutRoot: string) {
+  const root = await fs.realpath(path.resolve(checkoutRoot));
+  const key = createHash("sha256").update(normalized(root)).digest("hex");
+  return { root, filename: path.join(systemRoot, "temp", "stop-snapshots", `${key}.json`) };
+}
+
+/** A checkout no turn has ended in yet gets its baseline when a session starts, so its first turn's commits count too. */
+export async function settleStartBaseline(systemRoot: string, checkoutRoot: string) {
+  const { root, filename } = await snapshotFile(systemRoot, checkoutRoot);
+  if (await stat(filename)) return;
+  const { current } = await observeGit(root, undefined);
+  await fs.mkdir(path.dirname(filename), { recursive: true });
+  // Linked into place only if still absent, so a session starting at the same time keeps the baseline it took first.
+  const temporary = `${filename}.${randomUUID()}.start`;
+  try {
+    await fs.writeFile(temporary, JSON.stringify(current), "utf8");
+    await fs.link(temporary, filename);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  } finally {
+    await fs.rm(temporary, { force: true });
+  }
+}
+
 /** The caller verifies Git. Checkout observations become the baseline only when Stop settles. */
 export async function observeStopChanges(
   systemRoot: string,
@@ -339,9 +363,7 @@ export async function observeStopChanges(
   readPreviousFile(file: string): Promise<string | undefined>;
   settle(nodeProblems?: Record<string, string>): Promise<void>;
 }> {
-  const root = await fs.realpath(path.resolve(checkoutRoot));
-  const key = createHash("sha256").update(normalized(root)).digest("hex");
-  const filename = path.join(systemRoot, "temp", "stop-snapshots", `${key}.json`);
+  const { root, filename } = await snapshotFile(systemRoot, checkoutRoot);
   const previous = await load(filename);
   const observed = await observeGit(root, previous);
   const baseline = previous ?? { head: observed.current.head, dirty: {} };
