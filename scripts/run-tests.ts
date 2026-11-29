@@ -34,6 +34,7 @@ export const INTEGRATION_TEST_FILES = Object.freeze([
   "test/removed-ledger-cli.test.ts",
   "test/root-build-canonical.test.ts",
   "test/sqlite-safety.test.ts",
+  "test/stop-checkouts.test.ts",
   "test/stop-hook.test.ts",
   "test/stop-snapshot.test.ts",
   "test/stop-turn-credit.test.ts",

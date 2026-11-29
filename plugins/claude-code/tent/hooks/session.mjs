@@ -9,6 +9,7 @@ try {
   const event = {
     eventName: input.hook_event_name,
     cwd: process.env.CLAUDE_PROJECT_DIR || input.cwd,
+    sessionId: input.session_id,
   };
   if (action === "start") {
     const { runStartHook, writeHookOutput } = await import(
@@ -32,8 +33,8 @@ try {
         "claude-code",
         {
           ...event,
+          current: input.cwd,
           stopHookActive: input.stop_hook_active,
-          sessionId: input.session_id,
           lastMessage:
             typeof input.last_assistant_message === "string"
               ? input.last_assistant_message

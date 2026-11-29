@@ -6,7 +6,11 @@ process.stdin.setEncoding("utf8");
 for await (const chunk of process.stdin) raw += chunk;
 try {
   const input = JSON.parse(raw);
-  const event = { eventName: input.hook_event_name, cwd: input.cwd };
+  const event = {
+    eventName: input.hook_event_name,
+    cwd: input.cwd,
+    sessionId: input.session_id,
+  };
   if (action === "start") {
     const { runStartHook, writeHookOutput } = await import(
       new URL("../start-hook.mjs", import.meta.url).href
@@ -30,7 +34,6 @@ try {
         {
           ...event,
           stopHookActive: input.stop_hook_active,
-          sessionId: input.session_id,
           lastMessage:
             typeof input.last_assistant_message === "string"
               ? input.last_assistant_message

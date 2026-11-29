@@ -22,7 +22,11 @@ export function apply(ctx) {
   });
 
   async function start(agent, state, signal) {
-    const context = await prepareStartHook({ eventName: "SessionStart", cwd: cwd(agent) });
+    const context = await prepareStartHook({
+      eventName: "SessionStart",
+      cwd: cwd(agent),
+      sessionId: tentSession(agent).id,
+    });
     if (signal.aborted || states.get(agent.session) !== state) return;
     state.context = context ?? "";
     state.refresh = false;

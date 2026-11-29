@@ -48,6 +48,29 @@ export async function linkedMainCheckout(checkout: GitCheckout): Promise<string 
     : undefined;
 }
 
+/** The working folders of a checkout's repository: its main checkout and every linked worktree. */
+export async function repositoryCheckouts(checkout: GitCheckout): Promise<string[]> {
+  const worktrees = path.join(checkout.commonDir, "worktrees");
+  const names = await fs.readdir(worktrees).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+    return [] as string[];
+  });
+  const linked = await Promise.all(
+    names.map(async (name) => {
+      const marker = (await optional(path.join(worktrees, name, "gitdir")))?.trim();
+      if (!marker) return undefined;
+      const root = path.dirname(path.resolve(worktrees, name, marker));
+      return (await optional(path.join(root, ".git"))) === undefined ? undefined : root;
+    }),
+  );
+  const main = path.dirname(checkout.commonDir);
+  const primary = await readGitCheckout(main);
+  return [
+    ...(primary && samePath(primary.commonDir, checkout.commonDir) ? [main] : []),
+    ...linked.filter((root) => root !== undefined),
+  ];
+}
+
 /** Per-turn memoization bounds pointer reads for many files in the same directories. */
 export async function createTurnPathResolver(
   workspaceRoot: string | undefined,

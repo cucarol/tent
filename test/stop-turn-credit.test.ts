@@ -565,6 +565,20 @@ scenario("a cherry-pick of a commit no branch holds any more brings nothing", as
   const source = (await f.git("rev-parse", "other")).trim();
   await f.git("branch", "--quiet", "-D", "other");
   await f.stop();
-  await f.git("cherry-pick", source);
+  // A later committer time, so the pick is a new commit even within the source's second.
+  await f.run(f.checkout, ["cherry-pick", source], { GIT_COMMITTER_DATE: "2001-01-01T00:00:00Z" });
+  await credited(f, []);
+});
+
+scenario("a cherry-pick that reproduces its source brings nothing", async (t) => {
+  const f = await fixture(t);
+  const env = { GIT_COMMITTER_DATE: "2001-01-01T00:00:00Z" };
+  await f.git("switch", "--quiet", "-c", "other");
+  await f.write("b.txt", "other\n");
+  await f.commit("other", f.checkout, env);
+  await f.git("switch", "--quiet", "main");
+  await f.stop();
+  await f.run(f.checkout, ["cherry-pick", "other"], env);
+  assert.equal(await f.git("rev-parse", "HEAD"), await f.git("rev-parse", "other"));
   await credited(f, []);
 });

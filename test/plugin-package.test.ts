@@ -475,11 +475,15 @@ test("Claude Code Stop uses its own bundle even when PLUGIN_ROOT points elsewher
     assert.deepEqual(turns.find((turn) => turn.session === null && turn.files.length)?.files, [
       { path: "product.txt", nodes: ["node-ctx000"] },
     ]);
-    const turn = turns.find((turn) => turn.session === "moved-session");
-    assert.equal(turn?.checkout, await fs.realpath(workspace));
+    const moved = turns
+      .filter((turn) => turn.session === "moved-session")
+      .map((turn) => [turn.checkout, turn.files.map(({ path }) => path)]);
     assert.deepEqual(
-      turn?.files.map(({ path }) => path),
-      ["product.txt"],
+      moved.sort(),
+      [
+        [await fs.realpath(linked), ["other.txt"]],
+        [await fs.realpath(workspace), ["product.txt"]],
+      ].sort(),
     );
   } finally {
     await store.close();

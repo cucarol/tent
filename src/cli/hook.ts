@@ -35,7 +35,11 @@ export async function runHookCommand(
       }
     }
     const input = JSON.parse(raw || "{}");
-    const event = { eventName: input.hook_event_name, cwd: values.workspace ?? input.cwd };
+    const event = {
+      eventName: input.hook_event_name,
+      cwd: values.workspace ?? input.cwd,
+      sessionId: input.session_id,
+    };
     const emit = options.emit ?? ((output: string) => output);
     if (sub === "start") {
       const { runStartHook } = await import("./start-hook.js");
@@ -59,7 +63,6 @@ export async function runHookCommand(
           ...event,
           workspace: values.workspace,
           stopHookActive: input.stop_hook_active,
-          sessionId: input.session_id,
           lastMessage:
             typeof input.last_assistant_message === "string"
               ? input.last_assistant_message

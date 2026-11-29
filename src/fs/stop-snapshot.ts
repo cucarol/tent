@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import type { Dirent } from "node:fs";
 import path from "node:path";
 import { durableReplace } from "./durable-file.js";
-import { headChanges, observeHeadLog, type LogPosition } from "./head-moves.js";
+import { headBefore, headChanges, observeHeadLog, type LogPosition } from "./head-moves.js";
 import { repositoryCommand as git } from "./repository-command.js";
 
 type GitSnapshot = {
@@ -269,7 +269,16 @@ function parseStatus(output: string) {
   return { head, dirty: new Set([...dirty].filter(eligible)) };
 }
 
-async function observeGit(systemRoot: string, root: string, previous: GitSnapshot | undefined) {
+/**
+ * `since` is for a checkout with no snapshot that a session has worked in from that time: what HEAD
+ * did from then on counts, and so do uncommitted files written since.
+ */
+async function observeGit(
+  systemRoot: string,
+  root: string,
+  stored: GitSnapshot | undefined,
+  since?: number,
+) {
   const observation = git(root, [
     "status",
     "--porcelain=v2",
@@ -285,6 +294,12 @@ async function observeGit(systemRoot: string, root: string, previous: GitSnapsho
   try {
     const { head, dirty } = parseStatus(await observation);
     const log = await observeHeadLog(root);
+    let earlier: GitSnapshot | undefined;
+    if (!stored && since !== undefined && log) {
+      const found = headBefore(log.log, since);
+      earlier = { head: found.moved ? found.head! : head, dirty: {}, log: found.position };
+    }
+    const previous = stored ?? earlier;
     const candidates = new Set([...dirty, ...Object.keys(previous?.dirty ?? {})].filter(eligible));
     // Read even when HEAD ends where it began: a conflict may have been settled on the way.
     const own =
@@ -341,7 +356,17 @@ async function observeGit(systemRoot: string, root: string, previous: GitSnapsho
       if (value !== baseline || rewritten || own?.decided.has(file)) files.push(file);
       if (dirty.has(file)) current.dirty[file] = value;
     }
-    return { current, files };
+    if (stored || since === undefined) return { current, files, previous };
+    const committed = (file: string) =>
+      !!own && (own.made.has(file) || own.removed.has(file) || own.decided.has(file));
+    const recent = await Promise.all(
+      files.map(async (file) => {
+        if (!dirty.has(file) || committed(file)) return true;
+        const state = await stat(path.join(root, file));
+        return !state || state.mtimeMs >= since * 1000;
+      }),
+    );
+    return { current, files: files.filter((_, index) => recent[index]), previous };
   } finally {
     await early.close();
   }
@@ -351,6 +376,18 @@ async function snapshotFile(systemRoot: string, checkoutRoot: string) {
   const root = await fs.realpath(path.resolve(checkoutRoot));
   const key = createHash("sha256").update(normalized(root)).digest("hex");
   return { root, filename: path.join(systemRoot, "temp", "stop-snapshots", `${key}.json`) };
+}
+
+/**
+ * Whether a checkout no session started in has moved since a time: its HEAD log has grown past the
+ * snapshot, or holds a move from then on.
+ */
+export async function movedSince(systemRoot: string, checkoutRoot: string, since: number) {
+  const log = await observeHeadLog(checkoutRoot);
+  if (!log) return false;
+  const { filename } = await snapshotFile(systemRoot, checkoutRoot);
+  const previous = await load(filename);
+  return previous ? previous.log?.length !== log.position.length : headBefore(log.log, since).moved;
 }
 
 /** A checkout no turn has ended in yet gets its baseline when a session starts, so its first turn's commits count too. */
@@ -375,6 +412,7 @@ export async function settleStartBaseline(systemRoot: string, checkoutRoot: stri
 export async function observeStopChanges(
   systemRoot: string,
   checkoutRoot: string,
+  since?: number,
 ): Promise<{
   files: string[];
   previousNodeProblems: Record<string, string>;
@@ -383,8 +421,8 @@ export async function observeStopChanges(
 }> {
   const { root, filename } = await snapshotFile(systemRoot, checkoutRoot);
   const previous = await load(filename);
-  const observed = await observeGit(systemRoot, root, previous);
-  const baseline = previous ?? { head: observed.current.head, dirty: {} };
+  const observed = await observeGit(systemRoot, root, previous, since);
+  const baseline = observed.previous ?? { head: observed.current.head, dirty: {} };
   let baselineFiles: Map<string, string> | undefined;
   return {
     files: observed.files.sort(),

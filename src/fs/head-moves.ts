@@ -34,8 +34,17 @@ const optional = (pending: Promise<Buffer>) =>
     return undefined;
   });
 
-const readLog = async (root: string) =>
-  optional(fs.readFile(path.join(await gitDirectory(root), "logs", "HEAD")));
+const headLog = async (root: string) => path.join(await gitDirectory(root), "logs", "HEAD");
+
+export async function headWrittenSince(root: string, since: number) {
+  const state = await fs.stat(await headLog(root)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return undefined;
+  });
+  return !!state && state.mtimeMs >= since * 1000;
+}
+
+const readLog = async (root: string) => optional(fs.readFile(await headLog(root)));
 
 /** A linked worktree keeps its objects in the repository it belongs to. */
 async function objectDirectory(root: string) {
@@ -63,6 +72,28 @@ export async function observeHeadLog(root: string) {
   const end = log.length - 1;
   const tail = log.length ? log.subarray(log.lastIndexOf(10, end - 1) + 1, end).toString() : "";
   return { log, position: { length: log.length, tail } satisfies LogPosition };
+}
+
+/** Where HEAD stood before it first moved at or after a time, in seconds. */
+export function headBefore(log: Buffer, since: number) {
+  let length = 0;
+  let tail = "";
+  while (length < log.length) {
+    const end = log.indexOf(10, length);
+    if (end < 0) break;
+    const line = log.subarray(length, end).toString();
+    const [ids, message = ""] = line.split("\t");
+    const header = ids!.split(" ");
+    const old = header[0]!;
+    // A new worktree or clone first arrives at a commit made elsewhere.
+    const arrival = zero(old) && !message.startsWith("commit");
+    if (!arrival && Number(header.at(-2)) >= since) {
+      return { moved: true, head: zero(old) ? null : old, position: { length, tail } };
+    }
+    tail = line;
+    length = end + 1;
+  }
+  return { moved: false, position: { length, tail } };
 }
 
 /** The moves since a position, only when they lead without a gap from one HEAD to the other. */
@@ -216,10 +247,15 @@ export async function headChanges(
 ): Promise<HeadChanges | undefined> {
   const since = movesSince(log, from, before, after);
   if (!since) return;
+  // Replayed within the second its source was made, onto the same parent, a commit is its source.
+  const held = new Set(parse(log.subarray(0, from.length)).map((move) => move.new));
   // A stash or a finished rebase can leave HEAD where it is; nothing was moved across.
   const moves = since
     .filter((move) => !zero(move.new))
-    .map((move) => ({ ...move, kind: kind(move.message) }))
+    .map((move) => {
+      const read = kind(move.message);
+      return { ...move, kind: read === "replay" && held.has(move.new) ? ("move" as const) : read };
+    })
     .filter((move) => move.old !== move.new || /\(finish\)/.test(move.message));
   const empty = createHash(after?.length === 64 || before?.length === 64 ? "sha256" : "sha1")
     .update("tree 0\0")
