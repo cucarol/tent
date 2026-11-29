@@ -374,7 +374,21 @@ export function createPanels(deps) {
       const top = (/** @type {Shown} */ n) => /** @type {Range | Element} */ (anchor(n)).getBoundingClientRect().top;
       const beside = comments.filter((n) => anchor(n)).sort((a, b) => top(a) - top(b));
       const loose = comments.filter((n) => !beside.includes(n));
-      /** @type {HTMLElement} */ (el.querySelector(".comments-slot")).innerHTML = loose.map((n) => commentItem(n, true)).join("");
+      const slot = /** @type {HTMLElement} */ (el.querySelector(".comments-slot"));
+      const scroller = /** @type {HTMLElement} */ (el.querySelector(".pn-scroll"));
+      const view = scroller.getBoundingClientRect();
+      /** @type {Map<string, number>} */
+      const shown = new Map();
+      for (const item of /** @type {NodeListOf<HTMLElement>} */ (slot.querySelectorAll(".comment-item"))) {
+        const r = item.getBoundingClientRect();
+        if (r.bottom > view.top && r.top < view.bottom) shown.set(item.dataset.comment ?? "", r.height);
+      }
+      slot.innerHTML = loose.map((n) => commentItem(n, true)).join("");
+      // A comment in view that grows, as when its delivery fails, stays whole in view.
+      for (const item of /** @type {NodeListOf<HTMLElement>} */ (slot.querySelectorAll(".comment-item"))) {
+        const was = shown.get(item.dataset.comment ?? "");
+        if (was !== undefined && item.getBoundingClientRect().height > was + 1) reveal(scroller, item);
+      }
       const margin = /** @type {HTMLElement} */ (el.querySelector(".margin"));
       margin.innerHTML = beside.map((n) => commentItem(n, false)).join("");
       el.classList.toggle("has-margin", beside.length > 0);
@@ -428,6 +442,15 @@ export function createPanels(deps) {
       (n.state === "handled" ? '<button class="txt nc-since" data-since="' + esc(n.id) + '">' + esc(t("comment.since")) + "</button>" : "") +
       "</div>"
     );
+  }
+
+  /** Scrolls a card the least that shows the whole item, or its top when it is taller than the card. @param {HTMLElement} scroller @param {Element} item */
+  function reveal(scroller, item) {
+    const s = scroller.getBoundingClientRect();
+    const r = item.getBoundingClientRect();
+    const k = s.height / (scroller.offsetHeight || 1) || 1;
+    if (r.bottom > s.bottom) scroller.scrollTop += Math.min(r.bottom - s.bottom + 12, r.top - s.top) / k;
+    else if (r.top < s.top) scroller.scrollTop -= (s.top - r.top + 12) / k;
   }
 
   /** @param {HTMLElement} el @param {(Range | Element)[]} ranges */
@@ -744,6 +767,13 @@ export function createPanels(deps) {
     /** @param {string} id */
     commentAnchor(id) {
       return panels.get(id)?.el.getBoundingClientRect() ?? null;
+    },
+    /** @param {string} id */
+    showComments(id) {
+      const el = panels.get(id)?.el;
+      const scroller = /** @type {HTMLElement | null | undefined} */ (el?.querySelector(".pn-scroll"));
+      const item = el?.querySelector(".comment-item");
+      if (scroller && item) reveal(scroller, item);
     },
     openEntry,
     /** @param {string} id @returns {Promise<{path: string | null, entries: Entry[]} | null>} */

@@ -139,6 +139,7 @@ const camera = createCamera(stage, world, {
 });
 addEventListener("resize", () => {
   boundZoom();
+  if (state.open.length) roomFor(camera.view().k);
   if (fitted) fitAll(0);
 });
 const panels = createPanels({
@@ -470,9 +471,9 @@ function marks(id) {
     ? ""
     : done
     ? '<span class="nm done" data-act="since" title="' + esc(t("comment.handledTip")) + '"><i class="comment-mk"></i><i class="tick"></i></span>'
-    : '<span class="nm handed" title="' + esc(t("delivery.delivered")) + '"><i class="comment-mk"></i></span>';
+    : '<span class="nm handed" data-act="comments" title="' + esc(t("delivery.delivered")) + '"><i class="comment-mk"></i></span>';
   return (
-    (n ? '<span class="nm" title="' + esc(t("comment.marks", n)) + '"><i class="comment-mk"></i>' + n + "</span>" : echo) +
+    (n ? '<span class="nm" data-act="comments" title="' + esc(t("comment.marks", n)) + '"><i class="comment-mk"></i>' + n + "</span>" : echo) +
     (held ? '<span class="nm held" data-act="held" title="' + esc(t("held.count", held)) + '"><i class="comment-mk"></i>' + held + "</span>" : "") +
     (state.problems.has(id) ? '<i class="bad" title="' + esc(t("pn.problem")) + '"></i>' : "")
   );
@@ -739,15 +740,20 @@ function renderHeld() {
   const lost = list.length - n;
   const html =
     (n
-      ? '<button class="txt held-n" data-held-act="walk"><i class="comment-mk"></i>' + esc(t("held.count", n)) + "</button>" +
+      ? '<button class="txt held-n" data-held-act="walk" title="' + esc(t("held.count", n)) + '"><i class="comment-mk"></i><span class="held-num">' + n + '</span><span class="held-word">' + esc(t("held.count", n)) + "</span></button>" +
         '<button class="held-send" data-held-act="send">' + esc(t("comment.send")) + "</button>"
       : "") +
     (lost ? '<button class="txt held-lost" data-held-act="lost">' + esc(t("held.lost", lost)) + "</button>" : "") +
     (!n && !lost && heldSent ? '<span class="held-sent">' + esc(t("held.sent")) + "</span>" : "");
+  let changed = false;
   for (const el of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll(".held-bar"))) {
     el.hidden = !html;
-    if (el.innerHTML !== html) el.innerHTML = html;
+    if (el.innerHTML !== html) {
+      el.innerHTML = html;
+      changed = true;
+    }
   }
+  if (changed) fitTop();
 }
 
 function showLost() {
@@ -1069,9 +1075,23 @@ async function openNode(id) {
   const before = camera.view();
   const small = before.k < READABLE;
   fitted = false;
+  roomFor(small ? 1 : before.k);
   render(id, { instant: small });
   if (bringBlock(id, small ? 1 : before.k)) zoomed.set(id, { before, after: camera.view() });
   hold(id);
+}
+
+/** @param {string} id */
+async function showComments(id) {
+  await openNode(id);
+  await panels.load(id);
+  panels.showComments(id);
+}
+
+/** Caps an open card so that at zoom k it fits between the toolbars and the timeline. @param {number} k */
+function roomFor(k) {
+  const area = screenArea();
+  world.style.setProperty("--room", Math.floor((area.bottom - area.top - EDGE * 2) / k) + "px");
 }
 
 /** @type {string | null} */
@@ -1120,7 +1140,7 @@ function bringBlock(id, k) {
   let nx = row.x * v.k + v.x - row.x * k;
   let ny = row.y * v.k + v.y - row.y * k;
   const area = screenArea();
-  const m = 24;
+  const m = EDGE;
   /** @param {number} lo @param {number} hi @param {number} a0 @param {number} a1 */
   const shift = (lo, hi, a0, a1) => (hi - lo > a1 - a0 || lo < a0 ? a0 - lo : hi > a1 ? a1 - hi : 0);
   nx += shift(block.x * k + nx, (block.x + block.w) * k + nx, area.left + m, area.right - m);
@@ -1129,6 +1149,8 @@ function bringBlock(id, k) {
   camera.to(nx, ny, k, 200);
   return true;
 }
+
+const EDGE = 24;
 
 function topEdge() {
   let top = 0;
@@ -1289,7 +1311,11 @@ function tap(target, event) {
     return syncDraw();
   }
   const named = /** @type {HTMLElement | null} */ (target.closest?.(".far-name"));
-  if (named?.dataset.id) return select(named.dataset.id, { focus: true });
+  if (named?.dataset.id) {
+    select(named.dataset.id, { focus: true });
+    lastTap = { id: named.dataset.id, at: event.timeStamp, x: event.clientX, y: event.clientY };
+    return;
+  }
   const labelEl = /** @type {HTMLElement | null} */ (target.closest?.(".label"));
   if (!labelEl) {
     closePop();
@@ -1308,6 +1334,7 @@ function tap(target, event) {
     return render(node.id);
   }
   if (act === "since") return openSince(node.id);
+  if (act === "comments") return void showComments(/** @type {HTMLElement | null} */ (target.closest(".p"))?.dataset.id ?? node.id);
   if (act === "held") {
     const dot = /** @type {HTMLElement} */ (target.closest("[data-act]"));
     const h = heldOn(/** @type {HTMLElement | null} */ (target.closest(".p"))?.dataset.id ?? node.id)[0];
@@ -2496,7 +2523,7 @@ async function saveAsFile() {
 /** @type {Map<string, string> | null} */
 let turnsSeen = null;
 
-const stackSize = () => (innerWidth < 720 ? 3 : 4);
+const stackSize = () => (innerWidth < 900 ? 3 : 4);
 let stackShown = 0;
 addEventListener("resize", () => {
   if (stackShown && stackSize() !== stackShown) corner();
@@ -3708,7 +3735,7 @@ function fitTop() {
     top.classList.contains("squeezed")
       ? left.offsetWidth + pill.offsetWidth + right.offsetWidth + 2 * 8 + 2 * 12 <= top.offsetWidth + 24
       : 2 * Math.max(left.offsetWidth, right.offsetWidth) + pill.offsetWidth + 2 * 8 + 2 * 12 <= top.offsetWidth + 24;
-  const steps = ["narrower", "squeezed"];
+  const steps = ["narrower", "squeezed", "tight"];
   top.classList.remove(...steps, "cramped");
   for (const step of steps) {
     if (fits()) break;

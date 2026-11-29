@@ -182,13 +182,8 @@ body {
   overflow: hidden;
 }
 
-html {
-  overflow-x: auto;
-}
-
 body {
   position: relative;
-  min-width: 960px;
 }
 
 * {
@@ -1785,6 +1780,15 @@ kbd {
   color: var(--ink);
 }
 
+.held-num,
+.top.tight .held-word {
+  display: none;
+}
+
+.top.tight .held-num {
+  display: inline;
+}
+
 .held-bar .held-lost {
   color: var(--ink-3);
 }
@@ -1909,6 +1913,15 @@ body:has(.turn-card.playing) .top .group:not(:hover) {
 .bot-slot {
   position: relative;
   display: inline-flex;
+}
+
+.top.tight .bot-slot + .bot-slot,
+.top.tight .bot-slot + .bot-more {
+  margin-left: -14px;
+}
+
+.top.tight .bot-slot:hover {
+  z-index: 1;
 }
 
 .bot-x {
@@ -4200,7 +4213,7 @@ textarea,
 
 .pn-scroll {
   position: relative;
-  max-height: calc(640px - var(--bar) + var(--peek, 0px));
+  max-height: min(calc(640px - var(--bar) + var(--peek, 0px)), calc(var(--room, 100vh) - var(--bar)));
   overflow: auto;
   overscroll-behavior: contain;
   border-radius: 0 0 16px 16px;
