@@ -5,7 +5,7 @@ export type SessionRef = { host: string; id: string };
 export type LiveSession = {
   id: string;
   host: string;
-  name: string;
+  name: string | null;
   state: string;
   native?: Record<string, unknown>;
 };
