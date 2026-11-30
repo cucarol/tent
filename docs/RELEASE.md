@@ -6,6 +6,7 @@
 - A session's face at the top right is removed from its right-click menu.
 - A session's new look shows at once in the turn card, the Node panels and the comment box that are already open.
 - Right-clicking a Node outlines it for the menu and leaves the tree as it is; the Node is selected when a menu entry runs.
+- The text of an open Node, what an Agent said in a turn and a comment's words can be selected and copied again, so a passage can be quoted in a comment.
 
 ## 0.3.0
 

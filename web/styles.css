@@ -4155,6 +4155,13 @@ textarea,
   -webkit-user-select: text;
 }
 
+/* What is read and quoted selects like text and keeps the arrow. */
+.md,
+.comment-text {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 .panel.sel,
 .panel.picked {
   box-shadow: inset 0 0 0 2px var(--accent), var(--shadow-pop);
