@@ -12,7 +12,7 @@ import { createCamera } from "./camera.js";
 import { createPanels } from "./panel.js";
 import { createPalette } from "./palette.js";
 import { backViewer, viewable } from "./viewer.js";
-import { closeMenu, openMenu, updateMenu } from "./menu.js";
+import { closeMenu, onMenuClose, openMenu, updateMenu } from "./menu.js";
 import { escapeHtml as esc } from "./markdown.js";
 import { History } from "./history.js";
 import { createComments, withdraw } from "./comment.js";
@@ -2010,7 +2010,13 @@ function pasteAt(x, y) {
 /** @param {string} id */
 function nodeMenu(id) {
   const many = state.picked.size > 1 && state.picked.has(id);
-  if (!many && state.selected !== id) select(id);
+  // Selecting a goal unfolds its prompts and moves the tree, so the menu only marks its Node
+  // and selects it when an entry runs.
+  const aim = !many && state.selected !== id;
+  if (aim) aimAt(id);
+  /** @param {import("./menu.js").Entry[][]} groups */
+  const aimed = (groups) =>
+    aim ? groups.map((g) => g.map((entry) => ({ ...entry, run: () => (select(id), entry.run()) }))) : groups;
   const node = /** @type {TNode} */ (state.tree.byId.get(id));
   const ids = many ? inMapOrder(state.picked) : [id];
   const noting = state.moment === null && !savedAt && !node.ghost;
@@ -2023,7 +2029,7 @@ function nodeMenu(id) {
   if (many) return () => [noting ? [{ label: t("pal.comment"), keys: "A", run: commentPicked }] : [], [only, focus], copy];
   if (!savedAt)
     void panels.filesOf(id).then((files) => {
-      if (files && state.selected === id) updateMenu(groups(files));
+      if (files && (aiming === id || state.selected === id)) updateMenu(aimed(groups(files)));
     });
   /** @param {{path: string | null, entries: import("./panel.js").Entry[]} | null} [files] */
   const groups = (files) => {
@@ -2046,15 +2052,26 @@ function nodeMenu(id) {
       if (branches) map.push({ label: state.folded.has(id) ? t("map.unfold", notDrawnUnder(goal)) : t("map.fold"), keys: "F", run: toggleFold });
       if (goal.prompts.length) map.push({ label: t(state.expanded.has(id) ? "map.unpin" : "map.pin"), run: togglePrompts });
     }
-    return [
+    return aimed([
       [...(noting ? [{ label: t("pal.comment"), keys: "A", run: () => void commentHere() }] : []), { label: t(open ? "pal.close" : "pal.open"), keys: "Enter", run: () => toggleOpen(id) }],
       look,
       map,
       copy,
-    ];
+    ]);
   };
   return groups;
 }
+
+/** @type {string | null} */
+let aiming = null;
+
+/** @param {string | null} id */
+function aimAt(id) {
+  if (aiming) map.elementOf(aiming)?.classList.remove("aimed");
+  aiming = id;
+  if (id) map.elementOf(id)?.classList.add("aimed");
+}
+onMenuClose(() => aimAt(null));
 
 /** @param {string} id */
 async function showHistory(id) {
@@ -2544,6 +2561,9 @@ function setLook(next, keep = true) {
   state.looks = next;
   corner();
   if (!pop.hidden && pop.classList.contains("roster")) syncRoster();
+  panels.relabel();
+  turnCard.relabel();
+  comments.relabel();
   if (!keep) return;
   ink.save();
   arrangedTabs?.postMessage({ looks: next });
@@ -2593,9 +2613,7 @@ function corner() {
         return (
           '<span class="bot-slot"><button class="bot' + (rosterOpen() && pop.dataset.mark === ROW + r.key ? " on" : "") + '" data-session="' + esc(r.key) + '" data-say="' + esc(nameOf(r.key)) + '">' +
           pet(r.key, { size: 26, running: running(r.key), blink, gaze: gazes.get(r.key) }) +
-          "</button>" +
-          (savedAt ? "" : '<button class="bot-x" data-remove="' + esc(r.key) + '" data-tip="session.remove" aria-label="' + esc(t("session.remove")) + '">' + icon("close") + "</button>") +
-          "</span>"
+          "</button></span>"
         );
       })
       .join("") +
@@ -2917,8 +2935,6 @@ lookLater.soon = 0;
 
 $(".bots").addEventListener("click", (e) => {
   const target = /** @type {HTMLElement} */ (e.target);
-  const gone = /** @type {HTMLElement | null} */ (target.closest("[data-remove]"))?.dataset.remove;
-  if (gone) return void forgetSession(gone);
   const id = /** @type {HTMLElement | null} */ (target.closest("[data-session]"))?.dataset.session ?? null;
   if (!id && !target.closest(".bot-more")) return;
   if (!rosterOpen()) {
@@ -3256,7 +3272,7 @@ function renderLitBar(hasPickBar) {
   let what = "";
   if (state.filter) what = TYPES.includes(state.filter) ? t("type." + state.filter) : t("flt." + state.filter, filterCount(state.filter));
   else if (lit?.from === "find") what = "“" + lit.q + "”";
-  else if (lit?.from === "pick") what = t("pick.count", lit.ids.size);
+  else if (lit?.from === "pick") what = t("lit.pick", lit.ids.size);
   else if (lit?.from === "held") what = t("held.count", heldComments().filter((h) => !h.lost).length);
   else if (lit?.from === "point" || lit?.from === "say") {
     const point = state.points.points.find((x) => x.key === lit.key);

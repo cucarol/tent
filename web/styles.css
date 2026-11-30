@@ -974,6 +974,15 @@ a {
   box-shadow: inset 0 0 0 2px var(--accent);
 }
 
+.line.aimed,
+.p.aimed {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.label.root > .line.aimed {
+  box-shadow: 0 0 0 2px var(--accent), var(--shadow-pop);
+}
+
 .label.root.picked > .line {
   box-shadow: 0 0 0 2px var(--accent), var(--shadow-pop);
 }
@@ -1922,38 +1931,6 @@ body:has(.turn-card.playing) .top .group:not(:hover) {
 
 .top.tight .bot-slot:hover {
   z-index: 1;
-}
-
-.bot-x {
-  position: absolute;
-  top: -3px;
-  right: -2px;
-  display: grid;
-  place-items: center;
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  background: var(--surface);
-  box-shadow: 0 0 0 1px var(--border), var(--shadow-1);
-  color: var(--text-3);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.1s;
-}
-
-.bot-x svg {
-  width: 9px;
-  height: 9px;
-}
-
-.bot-slot:hover .bot-x,
-.bot-x:focus-visible {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.bot-x:hover {
-  color: var(--text);
 }
 
 .bot-more {

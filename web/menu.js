@@ -29,10 +29,18 @@ export function updateMenu(groups) {
   place();
 }
 
+let closed = () => {};
+
+/** @param {() => void} fn */
+export function onMenuClose(fn) {
+  closed = fn;
+}
+
 export function closeMenu() {
   if (el.hidden) return false;
   el.hidden = true;
   shown = [];
+  closed();
   return true;
 }
 

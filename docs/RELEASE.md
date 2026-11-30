@@ -1,5 +1,12 @@
 # Tent release notes
 
+## 0.3.1
+
+- When only highlighted Nodes are shown and the selection is cleared, the bar that stays at the top reads “Showing only these 11”, and its × shows the whole graph again.
+- A session's face at the top right is removed from its right-click menu.
+- A session's new look shows at once in the turn card, the Node panels and the comment box that are already open.
+- Right-clicking a Node outlines it for the menu and leaves the tree as it is; the Node is selected when a menu entry runs.
+
 ## 0.3.0
 
 Tent is now a context graph the user reads: a tree of what the user wants, what was said and given on the way, and what came of it, with a page that shows it over time. Turns are kept with the host's own sessions, and comments go back to one session. A workspace made by an earlier version is set up again: delete its `.tent/` and run `tent init`.
