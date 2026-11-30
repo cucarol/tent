@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { buildPluginRuntime } from "../esbuild.config.mjs";
+import { buildCrossAgent, buildPluginRuntime } from "../esbuild.config.mjs";
 import { buildViewSnapshot } from "./build-view-snapshot.mjs";
 import { writeDependencyNotices } from "./dependency-notices.mjs";
 import {
@@ -73,6 +73,7 @@ export async function buildPlugin(outputRoot = path.join(root, "release")) {
       version: pkg.version,
       ...(host === "dsh" ? { license: pkg.license } : {}),
     });
+    if (host === "dsh") await buildCrossAgent(root, path.join(bundle, "cross-agent-dsh.mjs"), true);
     await validateHostPackage(bundle, host);
     if (host === "dsh") continue;
     const catalogue =

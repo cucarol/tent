@@ -1,53 +1,28 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
-import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { LiveSession, SessionRef } from "../core/sessions/sessions.js";
 
-export const CROSS_AGENT_MISSING =
-  "cross-agent is not installed, so comments and explain requests cannot be sent; install the plugin cross-agent@cucai.";
+declare const __TENT_BUILD_IDENTITY_JSON__: string | undefined;
 
-/** TENT_CROSS_AGENT names the script, or is empty for none; else the entry cross-agent records, else PATH. */
-export function locateCrossAgent(env = process.env, home = homedir()): string | null {
-  const given = env.TENT_CROSS_AGENT;
-  if (given !== undefined) return given && existsSync(given) ? given : null;
-  try {
-    const { script } = JSON.parse(
-      readFileSync(path.join(home, ".cross-agent", "entry.json"), "utf8"),
-    ) as { script?: unknown };
-    if (typeof script === "string" && existsSync(script)) return script;
-  } catch {}
-  for (const dir of (env.PATH ?? env.Path ?? "").split(path.delimiter).filter(Boolean)) {
-    if (existsSync(path.join(dir, "cross-agent.mjs"))) return path.join(dir, "cross-agent.mjs");
-    const npm = path.join(dir, "node_modules", "cross-agent", "bin", "cross-agent.mjs");
-    if (existsSync(path.join(dir, "cross-agent.cmd")) && existsSync(npm)) return npm;
-    const link = path.join(dir, "cross-agent");
-    if (existsSync(link)) {
-      try {
-        const real = realpathSync(link);
-        if (real.endsWith(".mjs")) return real;
-      } catch {}
-    }
-  }
-  return null;
-}
-
-// cross-agent runs its TypeScript directly, which needs Node 24 or later.
-function nodeFor() {
-  return Number(process.versions.node.split(".")[0]) >= 24 && !process.versions.electron
-    ? process.execPath
-    : "node";
+/** The cross-agent.mjs built beside Tent's own bundle; from source, the one `npm run build` writes at the root. */
+export function crossAgentScript(env = process.env): string {
+  if (env.TENT_CROSS_AGENT) return env.TENT_CROSS_AGENT;
+  const bundled = typeof __TENT_BUILD_IDENTITY_JSON__ !== "undefined";
+  return fileURLToPath(
+    new URL(bundled ? "./cross-agent.mjs" : "../../cross-agent.mjs", import.meta.url),
+  );
 }
 
 type Run = { code: number; out: string; err: string };
 
 function run(script: string, args: string[], input = "", signal?: AbortSignal): Promise<Run> {
   return new Promise((resolve) => {
-    const child = spawn(nodeFor(), [script, ...args], {
+    const child = spawn(process.execPath, [script, ...args], {
       signal,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined },
+      // Inside an Electron host, its executable runs scripts only as Node.
+      env: process.versions.electron ? { ...process.env, ELECTRON_RUN_AS_NODE: "1" } : process.env,
     });
     let out = "";
     let err = "";
@@ -69,7 +44,6 @@ export type NotSent =
   | "claude-signed-out"
   | "no-dsh"
   | "no-inbox"
-  | "no-cross-agent"
   | "stopped"
   | "no-recipient"
   | "other";
@@ -86,11 +60,9 @@ export function notSent(detail: string): NotSent {
   return KNOWN.find(([pattern]) => pattern.test(detail))?.[1] ?? "other";
 }
 
-export function crossAgent(script = locateCrossAgent()) {
+export function crossAgent(script = crossAgentScript()) {
   return {
-    installed: script !== null,
     async list(folder: string, signal?: AbortSignal): Promise<LiveSession[] | null> {
-      if (!script) return null;
       const { code, out } = await run(script, ["list", "--folder", folder, "--json"], "", signal);
       if (code !== 0) return null;
       try {
@@ -106,8 +78,6 @@ export function crossAgent(script = locateCrossAgent()) {
     ): Promise<
       { delivered: true; detail: string } | { delivered: false; reason: NotSent; detail: string }
     > {
-      if (!script)
-        return { delivered: false, reason: "no-cross-agent", detail: CROSS_AGENT_MISSING };
       const args = ["send", to.id, "--as", "Tent", "--no-reply"];
       for (const file of files) args.push("--file", file);
       const { code, out, err } = await run(script, [...args, "-"], text);

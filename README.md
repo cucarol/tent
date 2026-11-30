@@ -70,20 +70,19 @@ Tent hands out pointers: a name, a type, a path and the opening line. The agent 
 
 Every turn is kept with the session that made it, shown by the host's own title. The page lists the sessions that worked on the project as small faces at the top right. A face has its eyes open while its session is running and shut while it is not. Each point on the timeline takes its session's colour, so you can tell what one session did from what another did. You switch sessions by talking to another one.
 
-Comments and `Explain this turn` reach a session through [cross-agent](https://github.com/cucarol/cucai/tree/main/cross-agent). It delivers into the session's conversation and wakes the session when it is idle. If a delivery fails, the page shows why, for example a session that no longer exists.
+Comments and `Explain this turn` go into the session's conversation and wake it when it is idle. Agents message each other the same way with the `bot` Skill. Tent carries [cross-agent](https://github.com/cucarol/cucai/tree/main/cross-agent) to do this. If a delivery fails, the page shows why, for example a session that no longer exists.
 
 ## Install
 
-You need Node.js 22.19+ and Git. cross-agent, which carries comments and explanations to a session, needs Node.js 24+. Tent works inside a Git repository and runs `git init` in a folder that is not one yet.
+You need Node.js 22.19+ and Git. Tent works inside a Git repository and runs `git init` in a folder that is not one yet.
 
-Tent and cross-agent are both in the [cucai](https://github.com/cucarol/cucai) plugin marketplace.
+Tent is in the [cucai](https://github.com/cucarol/cucai) plugin marketplace.
 
 **Claude Code:**
 
 ```sh
 claude plugin marketplace add cucarol/cucai
 claude plugin install tent@cucai
-claude plugin install cross-agent@cucai
 ```
 
 **Codex:**
@@ -91,26 +90,23 @@ claude plugin install cross-agent@cucai
 ```sh
 codex plugin marketplace add cucarol/cucai
 codex plugin add tent@cucai
-codex plugin add cross-agent@cucai
 ```
 
-**DeepSeek Harness:** follow [Install in DeepSeek Harness](docs/INSTALL.md#deepseek-harness) for Tent and [the cross-agent guide](https://github.com/cucarol/cucai/blob/main/cross-agent/README.md#install-in-deepseek-harness) for cross-agent.
+**DeepSeek Harness:** follow [Install in DeepSeek Harness](docs/INSTALL.md#deepseek-harness).
 
-Each plugin bundles two Skills (`init` and `graph`), the Start and Stop Hooks and the CLI. It needs no npm install. Claude Code turns the Hooks on with the plugin. Codex asks you to review them the first time. Every command works without them. Details: [installing, updating, removing, building from source](docs/INSTALL.md).
+Each plugin bundles three Skills (`init`, `graph` and `bot`), the Start and Stop Hooks and the CLI. It needs no npm install. Claude Code turns the Hooks on with the plugin. Codex asks you to review them the first time. Every command works without them. Details: [installing, updating, removing, building from source](docs/INSTALL.md).
 
 Or give your agent this:
 
 ```text
-Install the Tent and cross-agent plugins from the cucarol/cucai marketplace.
+Install the Tent plugin from the cucarol/cucai marketplace.
 In Claude Code run
 claude plugin marketplace add cucarol/cucai
 claude plugin install tent@cucai
-claude plugin install cross-agent@cucai
 In Codex run
 codex plugin marketplace add cucarol/cucai
 codex plugin add tent@cucai
-codex plugin add cross-agent@cucai
-Check that the Tent Skills init and graph appear and that the Hooks are enabled.
+Check that the Tent Skills init, graph and bot appear and that the Hooks are enabled.
 ```
 
 Prebuilt packages are attached to each [release](https://github.com/cucarol/tent/releases/latest). For the CLI alone, `npm install -g vibe-tent` gives you the `tent` command.

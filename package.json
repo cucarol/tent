@@ -8,6 +8,7 @@
   },
   "files": [
     "cli.mjs",
+    "cross-agent.mjs",
     "view-snapshot.html",
     "web/",
     "docs/SPEC.md",

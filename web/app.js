@@ -2567,9 +2567,6 @@ function ago(time) {
 }
 
 function corner() {
-  const missing = /** @type {HTMLElement} */ ($(".ca-missing"));
-  missing.hidden = !!savedAt || !state.graph?.crossAgent;
-  missing.textContent = missing.hidden ? "" : t("ca.missing");
   renderFilters();
   renderLegend();
   renderHeld();

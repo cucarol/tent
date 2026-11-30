@@ -291,7 +291,6 @@ test("view streams recorded turns, names their sessions and sends an explanation
         latestTurn: { id: named.id, time: named.time },
       },
     ]);
-    assert.equal(graph.crossAgent, null);
 
     f.hold();
     assert.equal((await ask(named.id)).status, 201);

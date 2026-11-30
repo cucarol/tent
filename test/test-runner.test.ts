@@ -94,3 +94,8 @@ test("test child environment does not emit conflicting color warnings", () => {
   assert.equal(clean.NO_COLOR, "1");
   assert.equal(clean.KEEP, "yes");
 });
+
+test("tests reach the fake cross-agent unless one names another", () => {
+  assert.match(sanitizeTestEnv({}).TENT_CROSS_AGENT!, /fake-cross-agent\.mjs$/);
+  assert.equal(sanitizeTestEnv({ TENT_CROSS_AGENT: "x.mjs" }).TENT_CROSS_AGENT, "x.mjs");
+});

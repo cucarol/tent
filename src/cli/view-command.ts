@@ -6,7 +6,6 @@ import { openDefault } from "../fs/open-default.js";
 import { viewFile } from "../fs/view-files.js";
 import { serveView } from "./view-server.js";
 import { renderViewSnapshot } from "./view-snapshot.js";
-import { CROSS_AGENT_MISSING, locateCrossAgent } from "../fs/cross-agent.js";
 import { resolveWorkspacePaths, workspaceRootInCheckout } from "./workspace-path.js";
 
 export async function runViewCommand(args: string[], packageRoot: string) {
@@ -80,6 +79,5 @@ tent view --output <new-file>  Write the page with the graph as it stands into o
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
   console.log(view.address);
-  if (!locateCrossAgent()) console.log(CROSS_AGENT_MISSING);
   if (!values["no-open"]) await openDefault(view.address).catch(reportError);
 }

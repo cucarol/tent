@@ -101,6 +101,83 @@ export function rootBundleOptions(buildRoot) {
   ];
 }
 
+const CROSS_AGENT = "vendor/cross-agent/";
+
+/** Each edit must match once, so a refreshed copy that moved the code fails the build. */
+function rewrite(text, file, edits) {
+  for (const [from, to] of edits) {
+    if (text.split(from).length !== 2) throw new Error(`${file}: expected one ${from}`);
+    text = text.replace(from, to);
+  }
+  return text;
+}
+
+// The copy runs as one file beside cli.mjs and leaves cross-agent's own entry.json alone.
+// Loading SQLite inside the module lets the entry silence its experimental warning first.
+const crossAgentEdits = {
+  "src/cli.ts": [
+    [
+      'new URL("../bin/cross-agent.mjs", import.meta.url)',
+      'new URL("./cross-agent.mjs", import.meta.url)',
+    ],
+  ],
+  "src/codex.ts": [
+    [
+      'import { DatabaseSync } from "node:sqlite";',
+      'const { DatabaseSync } = process.getBuiltinModule("node:sqlite");',
+    ],
+  ],
+  "dsh/index.js": [
+    [
+      "new URL('../bin/cross-agent.mjs', import.meta.url)",
+      "new URL('./cross-agent.mjs', import.meta.url)",
+    ],
+    ["import { recordEntry } from '../bin/entry.mjs';", "const recordEntry = () => {};"],
+  ],
+};
+
+const crossAgentPlugin = {
+  name: "cross-agent-copy",
+  setup(build) {
+    build.onLoad({ filter: /[\\/]vendor[\\/]cross-agent[\\/].*\.(?:ts|js)$/ }, async (args) => {
+      const file = slash(
+        path.relative(path.join(build.initialOptions.absWorkingDir, CROSS_AGENT), args.path),
+      );
+      const text = await fs.readFile(args.path, "utf8");
+      const edits = crossAgentEdits[file];
+      return {
+        contents: edits ? rewrite(text, file, edits) : text,
+        loader: file.endsWith(".ts") ? "ts" : "js",
+      };
+    });
+  },
+};
+
+/** cross-agent bundled into one file; `inbox` is its DeepSeek Harness plugin instead of its CLI. */
+export async function buildCrossAgent(buildRoot, outfile, inbox = false) {
+  const result = await esbuild.build({
+    ...canonicalBuildOptions(buildRoot),
+    entryPoints: [inbox ? CROSS_AGENT + "dsh/index.js" : "src/cli/cross-agent-entry.mjs"],
+    outfile,
+    bundle: true,
+    external: ["node:*"],
+    platform: "node",
+    format: "esm",
+    target: "node22",
+    metafile: true,
+    logLevel: "warning",
+    plugins: [crossAgentPlugin],
+  });
+  for (const input of Object.keys(result.metafile.inputs).map(slash))
+    if (!input.startsWith(CROSS_AGENT) && input !== "src/cli/cross-agent-entry.mjs")
+      throw new Error(`cross-agent bundle: unexpected input ${input}`);
+  for (const output of Object.values(result.metafile.outputs)) {
+    const unbundled = output.imports.filter((item) => item.external && !isBuiltin(item.path));
+    if (unbundled.length)
+      throw new Error(`cross-agent has external runtime imports: ${JSON.stringify(unbundled)}`);
+  }
+}
+
 /** 插件携带完整 Node 程序，安装后不再通过 npm 或 Desktop 补运行依赖。 */
 export async function buildPluginRuntime(buildRoot, outputRoot) {
   const inputs = new Set();
@@ -140,7 +217,13 @@ export async function buildPluginRuntime(buildRoot, outputRoot) {
         throw new Error(`Plugin has external runtime imports: ${JSON.stringify(unbundled)}`);
     }
   }
-  await assertCanonicalRootArtifacts(outputRoot, ["cli.mjs", "turn-hook.mjs", "start-hook.mjs"]);
+  await buildCrossAgent(buildRoot, path.join(outputRoot, "cross-agent.mjs"));
+  await assertCanonicalRootArtifacts(outputRoot, [
+    "cli.mjs",
+    "turn-hook.mjs",
+    "start-hook.mjs",
+    "cross-agent.mjs",
+  ]);
   return [...inputs].sort();
 }
 
@@ -151,10 +234,11 @@ export async function build(buildRoot = root) {
     const result = await esbuild.build(bundle.options);
     assertCanonicalMetafile(bundle.label, result.metafile);
   }
-  await assertCanonicalRootArtifacts(
-    buildRoot,
-    bundles.map((bundle) => bundle.artifact),
-  );
+  await buildCrossAgent(buildRoot, path.join(buildRoot, "cross-agent.mjs"));
+  await assertCanonicalRootArtifacts(buildRoot, [
+    ...bundles.map((bundle) => bundle.artifact),
+    "cross-agent.mjs",
+  ]);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

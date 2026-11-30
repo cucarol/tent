@@ -129,6 +129,7 @@ test("both host packages carry the same common payload and separate native shell
     await assert.rejects(fs.access(path.join(bundle, "wake.mjs")), { code: "ENOENT" });
   const commonFiles = [
     "cli.mjs",
+    "cross-agent.mjs",
     "turn-hook.mjs",
     "start-hook.mjs",
     "package.json",
@@ -150,7 +151,7 @@ test("both host packages carry the same common payload and separate native shell
       await fs.readFile(path.join(claude, file)),
       file,
     );
-  for (const skill of ["graph", "init"])
+  for (const skill of ["bot", "graph", "init"])
     await assert.rejects(fs.access(path.join(claude, "skills", skill, "agents")), {
       code: "ENOENT",
     });
@@ -203,7 +204,14 @@ test("the DSH bundle mounts its native entry and carries the shared runtime", as
   assert.equal(manifest.exports["./client"], "./client.js");
   for (const file of ["client.js", "view.mjs", "tent-icon.svg", "web/index.html"])
     await fs.access(path.join(bundle, file));
-  for (const file of ["cli.mjs", "start-hook.mjs", "turn-hook.mjs", "skills/graph/SKILL.md"]) {
+  for (const file of [
+    "cli.mjs",
+    "cross-agent.mjs",
+    "start-hook.mjs",
+    "turn-hook.mjs",
+    "skills/bot/SKILL.md",
+    "skills/graph/SKILL.md",
+  ]) {
     assert.deepEqual(
       await fs.readFile(path.join(bundle, file)),
       await fs.readFile(path.join(bundleFor("codex"), file)),
@@ -297,6 +305,61 @@ test("unloading the DSH view plugin closes all sessions sharing its graph servic
     server.closeAllConnections();
     await closed;
   }
+});
+
+/** A machine with no Agent sessions and no cross-agent of its own. */
+async function emptyHome(name: string) {
+  const home = path.join(fixture, name);
+  await fs.mkdir(home);
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home };
+  for (const key of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "DSH_HOME", "TENT_CROSS_AGENT"])
+    delete env[key];
+  return { home, env };
+}
+
+test("each host package runs its own cross-agent and leaves the standalone one's entry alone", async () => {
+  const { home, env } = await emptyHome("bare home");
+  for (const host of ["codex", "claude-code", "dsh"]) {
+    const { stdout, stderr } = await run(
+      process.execPath,
+      [path.join(bundleFor(host), "cross-agent.mjs"), "list", "--json"],
+      { env, windowsHide: true },
+    );
+    assert.deepEqual(JSON.parse(stdout), [], host);
+    assert.equal(stderr, "", host);
+  }
+  await assert.rejects(fs.access(path.join(home, ".cross-agent", "entry.json")), {
+    code: "ENOENT",
+  });
+  const bundled = await fs.readFile(path.join(bundleFor("codex"), "cross-agent.mjs"), "utf8");
+  assert.ok(!bundled.includes("entry.json"));
+});
+
+test("the DSH package carries cross-agent's inbox, and its tools run the package's cross-agent", async (t) => {
+  const bundle = bundleFor("dsh");
+  const inbox = await fs.readFile(path.join(bundle, "cross-agent-dsh.mjs"), "utf8");
+  assert.ok(!inbox.includes("entry.json"));
+  const { env } = await emptyHome("dsh home");
+  const saved = { ...process.env };
+  t.after(() => {
+    for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+    Object.assign(process.env, saved);
+  });
+  for (const key of Object.keys(process.env)) if (!(key in env)) delete process.env[key];
+  Object.assign(process.env, env);
+  const plugin = await import(pathToFileURL(path.join(bundle, "cross-agent-dsh.mjs")).href);
+  const tools: { name: string; execute: (a: object, exec: object) => Promise<string> }[] = [];
+  plugin.apply({
+    tools: { register: (tool: (typeof tools)[number]) => tools.push(tool) },
+    effect: () => {},
+  });
+  assert.deepEqual(
+    tools.map(({ name }) => name),
+    ["cross_agent_list", "cross_agent_send"],
+  );
+  assert.equal(await tools[0]!.execute({}, { agent: { id: "dsh-session" } }), "");
+  const index = await fs.readFile(path.join(bundle, "index.mjs"), "utf8");
+  assert.match(index, /ctx\.plugin\(crossAgentInbox\)/);
 });
 
 test("the bundled CLI serves its page from the installed package", async () => {
@@ -510,7 +573,7 @@ test(
       dataDir = path.join(fixture, "absent service state");
     await fs.mkdir(workspace);
     await initializeProject(workspace);
-    const expectedSkills = ["graph", "init"];
+    const expectedSkills = ["bot", "graph", "init"];
     assert.deepEqual((await fs.readdir(path.join(bundle, "skills"))).sort(), expectedSkills);
     for (const skill of expectedSkills) {
       assert.equal(

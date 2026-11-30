@@ -3,6 +3,7 @@ node_modules/
 release/
 output/
 /cli.mjs
+/cross-agent.mjs
 /view-snapshot.html
 /graphify-out/
 *.tgz

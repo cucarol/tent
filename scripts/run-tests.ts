@@ -91,8 +91,8 @@ export function selectTestFiles(
 export function sanitizeTestEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env = { ...source };
   if (env.FORCE_COLOR != null && env.NO_COLOR != null) delete env.FORCE_COLOR;
-  // Tests never reach the machine's real sessions; a test that needs cross-agent names a fake one.
-  env.TENT_CROSS_AGENT ??= "";
+  // Tests never reach the machine's real sessions: cross-agent is the fake one unless a test names another.
+  env.TENT_CROSS_AGENT ||= path.join(repoRoot, "test", "fixtures", "fake-cross-agent.mjs");
   return env;
 }
 

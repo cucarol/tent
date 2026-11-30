@@ -140,7 +140,7 @@ In a Workspace that already has Nodes, `tent scan` creates no draft. It reports 
 
 A session is one conversation in a host: a Claude Code session, a Codex thread or a DeepSeek Harness session. Tent knows a session by its host and its id, and shows it by the host's own title for it. Switching sessions is the user's own act; Tent has no names of its own for sessions and nothing an Agent does to get one.
 
-Tent reaches sessions through cross-agent, a separate tool that lists the sessions on the computer and sends a message into one of them, waking it when it is idle. Tent depends on it. When it is not installed, `tent view` prints one more line, `cross-agent is not installed, so comments and explain requests cannot be sent; install the plugin cross-agent@cucai.`, and the page says the same in its own language. Nothing else changes.
+Tent reaches sessions through cross-agent, a separate project that lists the sessions on the computer and sends a message into one of them, waking it when it is idle. Each plugin carries its own build of cross-agent, as `cross-agent.mjs` beside the CLI, and runs that one. The `bot` Skill gives Agents the same two commands, so one session can message another.
 
 The Stop hook asks cross-agent for the title of the session it runs in and keeps it with the turn; a session cross-agent cannot name is kept without a title.
 
@@ -148,7 +148,7 @@ The sessions of a Workspace are the sessions that made a turn in it, newest turn
 
 The user can remove a session from the list. It is kept out, with the time it was removed, in `.tent/sessions.json`, and comes back when it makes a turn after that time.
 
-Every delivery goes to one session: a comment or a request to explain a turn (§8). Tent hands it to cross-agent as from `Tent`, with no reply line, and keeps whether it was delivered. One cross-agent could not deliver keeps why: no such session, Claude Code not installed or not signed in, no DeepSeek Harness running, the session cannot receive messages now, cross-agent not installed, Tent stopped before sending, no session to send it to, or another reason in cross-agent's own words. The page names the reason in its own words and shows cross-agent's text only for another reason, when the pointer rests on it. A delivery that failed is never passed on by itself; the user can send it again, to the same session or another.
+Every delivery goes to one session: a comment or a request to explain a turn (§8). Tent hands it to cross-agent as from `Tent`, with no reply line, and keeps whether it was delivered. One cross-agent could not deliver keeps why: no such session, Claude Code not installed or not signed in, no DeepSeek Harness running, the session cannot receive messages now, Tent stopped before sending, no session to send it to, or another reason in cross-agent's own words. The page names the reason in its own words and shows cross-agent's text only for another reason, when the pointer rests on it. A delivery that failed is never passed on by itself; the user can send it again, to the same session or another.
 
 ## 8. The page
 
@@ -261,6 +261,6 @@ The user can put pictures on the page, pasted or dropped onto it. A picture lies
 
 `tent export --output <new-directory>` records pending changes, then copies the graph with its history to a new directory. Caches, comments and other working files are left out.
 
-One build makes the Codex, Claude Code and DeepSeek Harness packages from the same CLI, two Skills, references and this specification; each host gets a thin shell for its manifest, hook definitions and launcher. `init` sets Tent up and maps a project, and `graph` reads the graph before a change and records what work settled; a host shows them under the plugin's name, as `tent:init`. The plugin runs from its installed path, keeps no graph data in the plugin cache and configures no MCP server.
+One build makes the Codex, Claude Code and DeepSeek Harness packages from the same CLI, cross-agent, three Skills, references and this specification; each host gets a thin shell for its manifest, hook definitions and launcher. `init` sets Tent up and maps a project, `graph` reads the graph before a change and records what work settled, and `bot` messages another session; a host shows them under the plugin's name, as `tent:init`. The plugin runs from its installed path, keeps no graph data in the plugin cache and configures no MCP server.
 
 `tent --version` prints the version, commit and build time; `tent version --json` adds `dirty` and `runtimePath`.

@@ -4,6 +4,7 @@ import { prepareStartHook } from "./start-hook.mjs";
 import { runTurnHook } from "./turn-hook.mjs";
 import { tentSession, tentMessage } from "./session.mjs";
 import { registerTentView } from "./view.mjs";
+import * as crossAgentInbox from "./cross-agent-dsh.mjs";
 
 export const name = "tent";
 export const inject = ["sessions", "skills", "systemPrompt", "tools", "workingDirectory"];
@@ -109,4 +110,6 @@ export function apply(ctx) {
   ctx.inject(["webServer", "connection", "sessionQuery"], (webCtx) => {
     registerTentView(webCtx, report);
   });
+
+  ctx.plugin(crossAgentInbox);
 }

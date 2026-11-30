@@ -70,20 +70,19 @@ Tent 给的是指路的信息：名字、类型、路径和开头一段。读、
 
 每一轮都记着是哪个会话做的，用宿主自己给会话起的标题显示。页面右上角用一张张小脸列出在这个项目上干过活的会话：会话在运行时睁眼，不在运行时闭眼。时间轴上每个点用它那个会话的颜色，你能分清哪个会话做了什么。换会话就是去跟另一个会话说话。
 
-批注和 `Explain this turn` 经 [cross-agent](https://github.com/cucarol/cucai/tree/main/cross-agent) 送到会话：它把内容送进会话的对话里，会话空闲时会被叫醒。没送到时，页面写明原因，比如那个会话已经不在了。
+批注和 `Explain this turn` 会送进会话的对话里，会话空闲时会被叫醒。Agent 之间用 `bot` Skill 也这样互相带话。这些都靠 Tent 自带的 [cross-agent](https://github.com/cucarol/cucai/tree/main/cross-agent)。没送到时，页面写明原因，比如那个会话已经不在了。
 
 ## 安装
 
-需要 Node.js 22.19+ 和 Git。负责把批注和讲解送到会话的 cross-agent 需要 Node.js 24+。Tent 在 Git 仓库里工作，文件夹还不是仓库时会先运行 `git init`。
+需要 Node.js 22.19+ 和 Git。Tent 在 Git 仓库里工作，文件夹还不是仓库时会先运行 `git init`。
 
-Tent 和 cross-agent 都在 [cucai](https://github.com/cucarol/cucai) 插件市场里。
+Tent 在 [cucai](https://github.com/cucarol/cucai) 插件市场里。
 
 **Claude Code：**
 
 ```sh
 claude plugin marketplace add cucarol/cucai
 claude plugin install tent@cucai
-claude plugin install cross-agent@cucai
 ```
 
 **Codex：**
@@ -91,26 +90,23 @@ claude plugin install cross-agent@cucai
 ```sh
 codex plugin marketplace add cucarol/cucai
 codex plugin add tent@cucai
-codex plugin add cross-agent@cucai
 ```
 
-**DeepSeek Harness：** Tent 按[在 DeepSeek Harness 里安装](docs/INSTALL.md#deepseek-harness)装，cross-agent 按[它的说明](https://github.com/cucarol/cucai/blob/main/cross-agent/README.md#install-in-deepseek-harness)装。
+**DeepSeek Harness：** 按[在 DeepSeek Harness 里安装](docs/INSTALL.md#deepseek-harness)装。
 
-每个插件都自带两个 Skill（`init` 和 `graph`）、Start 和 Stop 两个 Hook，以及 CLI，不需要 npm install。Claude Code 装上插件 Hook 就启用；Codex 第一次会请你审查它们。不启用 Hook，所有命令照样能用。详见 [安装、更新、卸载、从源码构建](docs/INSTALL.md)。
+每个插件都自带三个 Skill（`init`、`graph` 和 `bot`）、Start 和 Stop 两个 Hook，以及 CLI，不需要 npm install。Claude Code 装上插件 Hook 就启用；Codex 第一次会请你审查它们。不启用 Hook，所有命令照样能用。详见 [安装、更新、卸载、从源码构建](docs/INSTALL.md)。
 
 也可以把下面这段发给你的 Agent：
 
 ```text
-Install the Tent and cross-agent plugins from the cucarol/cucai marketplace.
+Install the Tent plugin from the cucarol/cucai marketplace.
 In Claude Code run
 claude plugin marketplace add cucarol/cucai
 claude plugin install tent@cucai
-claude plugin install cross-agent@cucai
 In Codex run
 codex plugin marketplace add cucarol/cucai
 codex plugin add tent@cucai
-codex plugin add cross-agent@cucai
-Check that the Tent Skills init and graph appear and that the Hooks are enabled.
+Check that the Tent Skills init, graph and bot appear and that the Hooks are enabled.
 ```
 
 每个 [Release](https://github.com/cucarol/tent/releases/latest) 都附有构建好的包。只要 CLI 的话，`npm install -g vibe-tent` 会提供 `tent` 命令。

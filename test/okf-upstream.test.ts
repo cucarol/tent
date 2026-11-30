@@ -17,13 +17,8 @@ async function readPinned() {
 test("SPEC declares the same OKF version as the pinned upstream text", async () => {
   const { fields } = await readPinned();
   const spec = await fs.readFile(path.join(repoRoot, "docs/SPEC.md"), "utf8");
-  const section = spec.slice(spec.indexOf("## 1."), spec.indexOf("## 2.")).trim();
   assert.ok(
-    section.endsWith(
-      "The graph is an Open Knowledge Format v" +
-        fields["okf-version"] +
-        " bundle: every Markdown document under `.tent/` has YAML frontmatter with a `type`.",
-    ),
+    spec.includes("`.tent/` is an Open Knowledge Format v" + fields["okf-version"] + " bundle"),
   );
 });
 

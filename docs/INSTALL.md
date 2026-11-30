@@ -2,8 +2,6 @@
 
 Tent runs as a plugin inside your agent: Claude Code, Codex or DeepSeek Harness. It needs Node.js 22.19 or later and Git.
 
-Comments and `Explain this turn` reach a session through the cross-agent plugin, which needs Node.js 24 or later. Install it next to Tent. Without it, the page shows that it cannot send.
-
 ## Install
 
 ### Claude Code
@@ -13,7 +11,6 @@ Claude Code 2.1.163 or later is required for Stop feedback.
 ```sh
 claude plugin marketplace add cucarol/cucai
 claude plugin install tent@cucai
-claude plugin install cross-agent@cucai
 ```
 
 Trust the project folder when Claude Code asks. Tent's two Hooks register with it; `/hooks` lists them.
@@ -23,7 +20,6 @@ Trust the project folder when Claude Code asks. Tent's two Hooks register with i
 ```sh
 codex plugin marketplace add cucarol/cucai
 codex plugin add tent@cucai
-codex plugin add cross-agent@cucai
 ```
 
 In a session in your project, run `/hooks` and trust Tent's SessionStart and Stop. Then start a new session.
@@ -34,7 +30,7 @@ In a session in your project, run `/hooks` and trust Tent's SessionStart and Sto
 dsh plugin --profile web add "git+https://github.com/cucarol/tent.git#plugin-dist&path:/dsh/plugins/tent"
 ```
 
-Restart the web profile. `dsh --profile web --dump-config` lists `dsh-tent` once it is loaded. For cross-agent, follow [Install in DeepSeek Harness](https://github.com/cucarol/cucai/blob/main/cross-agent/README.md#install-in-deepseek-harness).
+Restart the web profile. `dsh --profile web --dump-config` lists `dsh-tent` once it is loaded.
 
 ## Update
 

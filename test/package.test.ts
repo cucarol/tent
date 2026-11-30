@@ -197,6 +197,7 @@ test("packed npm runtime installs current dependencies and only the direct CLI",
     "README.zh-CN.md",
     "THIRD_PARTY_NOTICES.md",
     "cli.mjs",
+    "cross-agent.mjs",
     "docs",
     "package.json",
     "view-snapshot.html",
@@ -251,6 +252,7 @@ test("packed npm runtime installs current dependencies and only the direct CLI",
     const snapshot = await fs.readFile(path.join(workspace, "snapshot.html"), "utf8");
     assert.match(snapshot, /<script id="tent-snapshot" type="application\/json">\{/);
     assert.equal(await exists(path.join(installed, "LICENSE")), true);
+    assert.equal(await exists(path.join(installed, "cross-agent.mjs")), true);
     assert.equal(await exists(path.join(installed, "docs", "SPEC.md")), true);
   } finally {
     assert.equal(path.dirname(parent), await fs.realpath(scratchRoot));

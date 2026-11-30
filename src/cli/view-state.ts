@@ -15,7 +15,7 @@ import type { TurnSummary } from "../core/return/turn-record.js";
 import { NodeFs } from "../fs/node-fs.js";
 import { commentMail, type Delivery } from "../fs/comment-mail.js";
 import { formatCommentPackage } from "../fs/comment-delivery.js";
-import { CROSS_AGENT_MISSING, crossAgent, type CrossAgent } from "../fs/cross-agent.js";
+import { crossAgent, type CrossAgent } from "../fs/cross-agent.js";
 import { SqliteDocumentHistory } from "../fs/sqlite-history.js";
 import { readRemovedSessions } from "../fs/view-settings.js";
 import { openViewTouch } from "./view-touch.js";
@@ -199,7 +199,6 @@ export async function openViewState(
       problems,
       sessions,
       comments,
-      crossAgent: agent.installed ? null : CROSS_AGENT_MISSING,
     }),
     async close() {
       clearInterval(timer);

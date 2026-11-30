@@ -86,7 +86,11 @@ test("开源可移植性:发布源文件不含开发者机器绝对路径", asyn
         : undefined,
     ),
   );
-  assert.deepEqual(skillEntrypoints.filter((name) => name !== undefined).sort(), ["graph", "init"]);
+  assert.deepEqual(skillEntrypoints.filter((name) => name !== undefined).sort(), [
+    "bot",
+    "graph",
+    "init",
+  ]);
   // Both languages introduce each of the three Node types.
   for (const text of [readme, readmeZh]) {
     for (const type of ["Goal", "Prompt", "Output"])

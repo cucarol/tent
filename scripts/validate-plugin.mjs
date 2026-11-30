@@ -135,6 +135,12 @@ export async function validateHostPackage(root, host) {
   const realRoot = await fs.realpath(root);
   const page = await fs.realpath(path.join(root, "web", "index.html"));
   check(inside(realRoot, page) && (await fs.stat(page)).isFile(), `${host}: missing local page`);
+  const runtimes = ["cross-agent.mjs", ...(host === "dsh" ? ["cross-agent-dsh.mjs"] : [])];
+  for (const file of runtimes)
+    check(
+      (await fs.stat(path.join(root, file)).catch(() => null))?.isFile(),
+      `${host}: missing ${file}`,
+    );
   if (host === "dsh") {
     const pkg = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8"));
     const patchFile = pkg.dsh?.bundle?.patch;

@@ -5,7 +5,7 @@ import test from "node:test";
 import { runHookCommand } from "../src/cli/hook.js";
 import { formatCommentPackage } from "../src/fs/comment-delivery.js";
 import { commentMail } from "../src/fs/comment-mail.js";
-import { CROSS_AGENT_MISSING, crossAgent, notSent } from "../src/fs/cross-agent.js";
+import { crossAgent, crossAgentScript, notSent } from "../src/fs/cross-agent.js";
 import type { SessionRef } from "../src/core/sessions/sessions.js";
 import { graphFixture } from "./graph-fixture.js";
 
@@ -267,11 +267,11 @@ test("cross-agent gets the text on stdin, the files and Tent as the sender", asy
     args: ["thread-a", "--as", "Tent", "--no-reply", "--file", attachment, "-"],
     input: "Hello.",
   });
-  assert.deepEqual(await crossAgent(null).send(codex, "Hello."), {
-    delivered: false,
-    reason: "no-cross-agent",
-    detail: CROSS_AGENT_MISSING,
-  });
+});
+
+test("Tent runs the cross-agent built beside it, or the one TENT_CROSS_AGENT names", () => {
+  assert.equal(crossAgentScript({ TENT_CROSS_AGENT: fake }), fake);
+  assert.equal(crossAgentScript({}), path.resolve("cross-agent.mjs"));
 });
 
 test("Start and Stop carry no comments", async (t) => {
