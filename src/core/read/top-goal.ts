@@ -48,6 +48,6 @@ export function formatStart(
       graphDirectory +
       ": a goal is a result the user wants the project to reach and keep, a prompt is an input to the work on a goal, an output is what that work has produced.",
     root ? "Top goal: " + root.name + ": " + root.absolutePath : "No Nodes yet.",
-    "When the user says what they want or settles a decision, write it into the graph before the turn ends, even when no file changed.",
+    "When the user says what they want or settles a decision, write it into the graph before the turn ends.",
   ].join("\n");
 }

@@ -94,7 +94,7 @@ test("Node types and map entries follow the current SPEC and Skills", async () =
     assert.ok(graph.includes(row), row);
   const map = await read("skills/init/references/map.md");
   assert.ok(map.includes("An entry has `ref`, `name`, `type`, `parent`, `files` and `body`."));
-  assert.ok(map.includes("It has no `parent`."));
+  assert.ok(map.includes("it has no `parent`."));
   for (const file of await agentFacingFiles())
     assert.doesNotMatch(
       await read(file),

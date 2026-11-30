@@ -13,8 +13,6 @@ import { removeTestFixture } from "./node-fs.js";
 
 const execute = promisify(execFile);
 const scratch = fileURLToPath(new URL("../.scratch/stop-checkouts/", import.meta.url));
-// The Start hook writes the user's ~/.tent; tests keep theirs in .scratch.
-process.env.TENT_HOME ||= path.join(scratch, "tent-home");
 // Setup commits are dated before any session, as work already there when one starts.
 const earlier = { GIT_COMMITTER_DATE: "2001-01-01T00:00:00Z" };
 

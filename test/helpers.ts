@@ -104,7 +104,6 @@ export function cli(
         cwd: dir,
         env: {
           ...process.env,
-          TENT_HOME: path.join(dir, ".tent-test-home"),
           TENT_SERVICE_DATA_DIR: path.join(dir, ".tent-test-home", "no-service"),
         },
         windowsHide: true,

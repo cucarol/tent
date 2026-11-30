@@ -12,11 +12,11 @@ A workspace is a directory inside a Git repository that contains `.tent/`. Git i
 
 `tent init [<path>]`, in the current folder when no path is given, first runs `git init` in that directory if it is not already inside a Git repository, then creates an empty `.tent/` with its own history. It prints `Initialized a Git repository in <root>` before `Created Tent` when it had to initialize one, and fails with `Tent needs Git; install Git, then run tent init <root>` when Git cannot be found. It never replaces an existing `.tent/`, edits project files or creates Nodes. It writes two files that keep the graph out of the project's Git and inside the host's search: `.tent/.gitignore` containing `*` and entries for the history database and its sidecar files, and `.tent/.ignore`, which un-ignores everything under `.tent/` except the history database and its sidecar files for search tools that read ignore files. Deleting `.tent/` leaves the project working: builds, tests and project documents never depend on it.
 
-The graph is an Open Knowledge Format v0.3 bundle: every Markdown document under `.tent/` has YAML frontmatter with a `type`.
-
 ## 2. The graph
 
 `.tent/` is an Open Knowledge Format v0.3 bundle: every Markdown file in it opens with frontmatter that has a `type`, and all of it can be read without Tent.
+
+The graph is written for the user to read. The graph Skill tells Agents what each type of Node is and how a Node is written. A user who wants the graph to look another way writes it in `~/.tent/graph.md`; Agents read that file when it exists, and it wins over the Skill.
 
 ### Nodes
 
@@ -30,8 +30,6 @@ A Node is a directory holding one Markdown file, `<name>/<name>.md`. A Node whos
 
 The three types cover a project completely: anything recorded about it is a result to reach, an input to the work or something the work produced.
 
-A piece of work is recorded by the same three: the result it is for is a goal, its brief or plan is a prompt, and what it produces is an output.
-
 Each type has one source, and a Node is corrected against it: a goal against what the user wants now, a prompt against what was actually supplied, an output against the workspace. A goal with no output anywhere under it has produced nothing yet; nothing else in Tent marks progress.
 
 A Node's frontmatter holds `id`, `type` and, when the Node is about files, `files` (§3). The body opens with a paragraph that says what the Node holds; wherever Tent lists the Node it shows that opening, its line breaks turned to spaces and cut at 200 characters. Any other frontmatter field is left alone and changes nothing. A Node that is no longer wanted is deleted; its versions stay in history.
@@ -39,8 +37,6 @@ A Node's frontmatter holds `id`, `type` and, when the Node is about files, `file
 Tent stores no order: wherever it lists the Nodes under a goal, prompts come first, then goals, then outputs, each in the order they were created.
 
 A Node refers to another with a Markdown link whose target is the id, as `[Sign-in](node-k2m9qa)`. Tent never rewrites a link, and an id written outside a link is plain text.
-
-Record what a later session, or the user reading the graph, should start from: the goals, the prompts given to the work on them, and the outputs as they really are. A result that did not happen cannot be recorded. An undecided matter is asked in conversation, and the settled answer is recorded.
 
 ### Files
 
@@ -107,10 +103,10 @@ When a session starts in a Workspace, and again after the host compacts or resum
 ```text
 This project keeps its context in Tent, a graph of Markdown Nodes under <root>/.tent/: a goal is a result the user wants the project to reach and keep, a prompt is an input to the work on a goal, an output is what that work has produced.
 Top goal: <name>: <absolute path>
-When the user says what they want or settles a decision, write it into the graph before the turn ends, even when no file changed.
+When the user says what they want or settles a decision, write it into the graph before the turn ends.
 ```
 
-For the session's first Start in a Workspace, Tent also keeps when it began and in which checkout (§5).
+For the session's first Start in a Workspace, Tent also keeps when it began and in which checkout.
 
 Start reads only the top level of `.tent/`. With no Node yet, the second line is `No Nodes yet.` Outside a Workspace it adds nothing.
 
@@ -265,6 +261,6 @@ The user can put pictures on the page, pasted or dropped onto it. A picture lies
 
 `tent export --output <new-directory>` records pending changes, then copies the graph with its history to a new directory. Caches, comments and other working files are left out.
 
-One build makes the Codex and Claude Code packages from the same CLI, two Skills, references and this specification; each host gets a thin shell for its manifest, hook definitions and launcher. `init` sets Tent up and maps a project, and `graph` reads the graph before a change and records what work settled; a host shows them under the plugin's name, as `tent:init`. The plugin runs from its installed path, keeps no graph data in the plugin cache and configures no MCP server. Installing, trusting the hooks and real event delivery are separate checks.
+One build makes the Codex, Claude Code and DeepSeek Harness packages from the same CLI, two Skills, references and this specification; each host gets a thin shell for its manifest, hook definitions and launcher. `init` sets Tent up and maps a project, and `graph` reads the graph before a change and records what work settled; a host shows them under the plugin's name, as `tent:init`. The plugin runs from its installed path, keeps no graph data in the plugin cache and configures no MCP server.
 
 `tent --version` prints the version, commit and build time; `tent version --json` adds `dirty` and `runtimePath`.

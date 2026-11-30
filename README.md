@@ -41,6 +41,8 @@ Each Node is a Markdown file in its own folder under `.tent/`, nested the way th
 
 The first map comes from the project's folders, file names and what changes together in Git history, so code, prose, footage and data are mapped the same way.
 
+Tell your agent how you want the graph to look, and it writes that in `~/.tent/graph.md`. Every agent follows it, in every project.
+
 ## The page
 
 `tent view` opens the graph in your browser.
@@ -60,7 +62,7 @@ Tent speaks to the agent at the two ends of its work and stays out of the middle
 
 - **When a session starts**, three lines: what the graph is, where the top goal is, and to record what you want and what you settle before the turn ends.
 - **Before a change**, the agent can run `tent load <files>`. Tent lists the Nodes that cover those files, then the goals above them with their prompts, so the agent starts from what the work is for and what was said about it.
-- **At the end of a turn**, Tent records what the turn did and stays quiet, unless a Tent file the agent wrote has a problem. Keeping the graph true is the work of the session you talk to: it records what you want and decide, and corrects a Node its work made untrue. When a goal changes, the agent tells you.
+- **At the end of a turn**, Tent records what the turn did and stays quiet, unless a Tent file the agent wrote has a problem. The agent records what you want and decide, and corrects a Node its work made untrue. When a goal changes, the agent tells you.
 
 Tent hands out pointers: a name, a type, a path and the opening line. The agent reads, edits and searches the files with the tools it already has.
 

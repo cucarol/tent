@@ -2,15 +2,21 @@
 
 Thanks for helping improve Tent.
 
-## Ground Rules
+## Where things go
 
-- Put behavioral rules in `src/core/`.
-- Keep the CLI as a thin entrypoint to Core and filesystem helpers.
-- Keep Node behavior in Core and SPEC.
-- Keep context documents outside operational directories such as `temp/`.
-- Keep changes scoped and add tests for observable behavior.
+| Path | Holds |
+| --- | --- |
+| `src/core/` | The rules: what Tent decides and says |
+| `src/fs/` | Files, Git and history on disk |
+| `src/cli/` | The CLI, a thin entry point to Core |
+| `skills/` | The Skills Agents read |
+| `plugins/` | Each host's shell: manifest, hook definitions and launcher |
+| `test/` | Unit and contract tests |
+| `docs/` | The specification and the install guide |
 
-## Development Workflow
+A change to what Tent does changes `docs/SPEC.md` with it, and comes with tests of what a user or an Agent can see. Start a change to the graph format, the hooks or a plugin manifest as an issue.
+
+## Develop
 
 ```bash
 npm ci
@@ -18,43 +24,24 @@ npm run typecheck
 npm run test:fast
 ```
 
-### Repository layout
+`scripts/run-tests.ts` finds every `test/**/*.test.ts` and runs it in one of three sets:
 
-| Path | Purpose |
+| Script | Runs |
 | --- | --- |
-| `src/core/` | Domain rules and authority semantics |
-| `src/fs/` | Filesystem, Git, locking and read-only historical data |
-| `src/cli/` | Thin public CLI client |
-| `skills/` | Published Tent Skills |
-| `test/` | Source-level and contract tests |
-| `docs/` | Specifications and plugin delivery guide |
+| `npm run test:fast` | Unit and contract tests, for the daily loop |
+| `npm run test:integration` | Tests of real Git, subprocesses and packaging, listed in `scripts/run-tests.ts` |
+| `npm test` | Both |
 
-### Test entry points
+`npm run check` is the release gate: formatting, types, the build, every test and the OKF links. A new test file runs in the fast set. Add it to the integration list when it drives real Git, a process or a package. For a narrow change, run the tests it touches. `node --import tsx scripts/run-tests.ts fast --list` lists a set without running it.
 
-`npm test` is the **full regression gate** for the current product: it auto-discovers `test/**/*.test.ts` via `scripts/run-tests.ts`. Live e2e files (`*.e2e.ts`) stay opt-in.
+`npm run build` makes `cli.mjs`, which Git ignores. `npm run plugin:build` makes a complete plugin directory for each host and never overwrites one that exists. Set the version only in `package.json`; the build writes it into each manifest. The OKF checks run offline against `docs/upstream/okf-SPEC.md`.
 
-| Script | Meaning |
-| --- | --- |
-| `npm test` / `npm run test` | **full** — every current `*.test.ts` once (used by `check` / `prepack`) |
-| `npm run test:fast` | **fast** — focused unit and contract suites for the daily loop |
-| `npm run test:integration` | **integration** — real Git, subprocess, recovery and packaging suites listed in `scripts/run-tests.ts` |
+## Style
 
-New current-product `*.test.ts` files are included in **full** and **fast** by default. Move a suite to the integration list when it exercises a slower real Git, process, recovery or packaging path. The two tiers do not overlap and together cover **full**. Use directly relevant tests for narrow changes and `test:fast` for a phase regression. `npm run check` is the release gate; do not repeat the full suite merely for reassurance.
+`npm run format` formats source, tests and scripts with Prettier at 100 columns; `npm run format:check` checks them. File names are kebab-case.
 
-List selected files without running: `node --import tsx scripts/run-tests.ts full --list` (also `fast` / `integration`).
+Write a comment only where the code cannot show why it is the way it is. What a feature does belongs in `docs/SPEC.md` and the page's Help.
 
-OKF checks run offline against the pinned `docs/upstream/okf-SPEC.md`.
+A pull request says what changed in Tent's behaviour and which tests show it.
 
-Generated `cli.mjs` is intentionally ignored. `npm run build` recreates it before package tests or packaging. `npm run plugin:build` creates a new complete plugin directory without overwriting an existing delivery.
-
-Pull requests should explain the behavior change, tests added, and any compatibility impact on existing Tent directories.
-
-## Design Changes
-
-Changes to the data model, lifecycle actions, or manifest contracts should start as a design note or issue discussion. Implementation should follow an explicit decision rather than silently redefining the format in a frontend.
-
-Edit release versions only in `package.json`. The plugin build writes that version into each host's delivery manifest.
-
-Run `npm run format` for source, test and build scripts; `npm run format:check` verifies their shared 100-column Prettier configuration. Source filenames use kebab-case.
-
-Keep comments few. Write one where the code alone would not show why it is the way it is. What a feature does is written in `docs/SPEC.md` and in the page’s Help, and a comment does not say it a second time.
+Commit messages follow Conventional Commits, as `feat(scope): what changed`, and say what changed and why for a reader outside the project.

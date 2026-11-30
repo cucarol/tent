@@ -1,7 +1,3 @@
 # DeepSeek Harness Hooks
 
-| When | Do | Read |
-| --- | --- | --- |
-| Install or update | `dsh plugin --profile <profile> add <the Tent bundle>` | `dsh --profile <profile> --dump-config`: the Tent line |
-| Verify Start | Start a new session in the Workspace and ask what it was told about Tent | The line starting `This project keeps its context in Tent` |
-| Verify Stop | Change a file a Node covers during a real turn, then in another turn set a Node's `type` to `bogus` | The first turn ends with nothing from Tent; the second with one continuation starting `These Tent files have problems:` |
+`dsh plugin --profile <profile> add <the Tent bundle>` installs Tent with its Hooks, and `dsh --profile <profile> --dump-config` shows a Tent line once they are on. To check them, start a new session in the Workspace and ask what it was told about Tent. The answer includes `This project keeps its context in Tent`.
