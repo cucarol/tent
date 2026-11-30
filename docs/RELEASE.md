@@ -12,17 +12,21 @@ Tent is now a context graph the user reads: a tree of what the user wants, what 
 - `tent node create` makes a Node. Agents edit, rename, move and delete Node files with the host's own tools. A Node refers to another with a link to its id, `[Sign-in](node-k2m9qa)`, which holds through renames and moves.
 - Every change to a Node is one event in history with the bytes before and after. `tent node history <node-id>` pages a Node's versions, also after it was deleted.
 - `.tent/` is an Open Knowledge Format 0.3 bundle and can be read without Tent.
+- The graph Skill tells Agents what each type of Node is and how a Node is written. The user's own preferences for how the graph looks go in `~/.tent/graph.md`, which Agents read when it exists and which wins over the Skill.
 
 ### Sessions
 
 - Each turn is recorded with its host, its session and the host's own title for that session. Roles, Role files and Cards are removed.
-- Comments and requests to explain a turn go to one session through the cross-agent plugin, which delivers into the session's conversation and wakes it when it is idle. Tent keeps whether each was delivered and why one was not.
+- Comments and requests to explain a turn go to one session, into its conversation, and wake it when it is idle. Tent keeps whether each was delivered and why one was not.
+- Each plugin carries its own build of [cross-agent](https://github.com/cucarol/cucai/tree/main/cross-agent) for this, so nothing else needs installing.
+- The `bot` Skill lets an Agent list the sessions on the machine and send one a message, with files.
 
 ### Hooks
 
 - Start: when a session starts in a Workspace, Tent adds three lines to its context: what the graph is, where the top goal is, and to record what the user wants and settles before the turn ends.
 - Stop records what the turn did and says nothing, unless a Tent file the Agent wrote has a problem.
-- Linked worktrees share one graph. A session's Stop checks the checkout where it started.
+- Linked worktrees share one graph. A turn is recorded in every checkout the session worked in: the one it started in, the one it is in, and worktrees whose HEAD moved while it ran.
+- A turn is credited only with its own work. Commits it made or amended count, and so do the paths it resolved in a merge or a replayed commit; a fast-forward, a checkout or a merge Git made by itself does not.
 
 ### The page
 
@@ -44,7 +48,7 @@ Tent is now a context graph the user reads: a tree of what the user wants, what 
 ### Plugin
 
 - Plugins for Claude Code, Codex and DeepSeek Harness, installed from the `cucai` marketplace as `tent@cucai` for Claude Code and Codex.
-- Two Skills: `init` and `graph`, shown by the host as `tent:init` and `tent:graph`.
+- Three Skills: `init`, `graph` and `bot`, shown by the host as `tent:init`, `tent:graph` and `tent:bot`.
 - Each plugin registers the Start and Stop hooks.
 
 ## 0.2.1
