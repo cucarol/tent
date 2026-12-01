@@ -1,0 +1,27 @@
+{
+  "name": "tent",
+  "description": "A context graph for your project: what you decided, and what came of it.",
+  "author": {
+    "name": "cucarol"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Tent",
+    "shortDescription": "Maintain project context through Skills, Hooks and a bundled CLI.",
+    "longDescription": "Keep a project's context as a graph of Markdown Nodes: what the user wants, what was said and given on the way, and what came of it. Skills, two light hooks, a local CLI and a page that shows the graph.",
+    "developerName": "cucarol",
+    "category": "Productivity",
+    "brandColor": "#1F7D7E",
+    "composerIcon": "./assets/tent-composer.svg",
+    "logo": "./assets/tent-logo.png",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "Set up Tent context in this project.",
+      "Read the relevant Tent Nodes for this work."
+    ]
+  },
+  "version": "0.3.1"
+}

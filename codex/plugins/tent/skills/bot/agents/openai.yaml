@@ -1,0 +1,4 @@
+interface:
+  display_name: "Tent Bot"
+  short_description: "Message another Agent session on this machine"
+  default_prompt: "Use $tent:bot to send a message to another Agent session on this machine."

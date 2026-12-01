@@ -1,0 +1,9 @@
+{
+  "name": "tent",
+  "description": "A context graph for your project: what you decided, and what came of it.",
+  "author": {
+    "name": "cucarol"
+  },
+  "license": "MIT",
+  "version": "0.3.1"
+}
