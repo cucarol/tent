@@ -215,9 +215,14 @@ const timeline = createTimeline({
   points: () => state.points,
   lit: chosenPoint,
   chosen: chosenPoint,
-  rest: atRest,
   home: toRest,
   pick: pickPoint,
+  pickGroup: (points) => {
+    if (state.moment !== null) seek(null);
+    closePop();
+    if (state.lit) dropLit();
+    turnCard.showList(points);
+  },
   running,
   peek: (points) => {
     /** @type {Map<string, number>} */
@@ -248,9 +253,9 @@ const turnCard = createTurnCard({
   },
   ask: askTurn,
   sessions: () => sessions().map((s) => s.key),
-  select: () => {
-    const point = cardPoint();
-    if (point) pickNodes(pointLit(point).ids);
+  pick: (key) => {
+    const point = state.points.points.find((p) => p.key === key);
+    if (point) pickPoint(point);
   },
   closed: () => {
     const lit = state.lit;
@@ -262,6 +267,8 @@ const turnCard = createTurnCard({
 
 $(".dock").append(timeline.element);
 timeline.element.addEventListener("transitionend", () => turnCard.place());
+timeline.element.addEventListener("section", () => turnCard.place());
+new ResizeObserver(() => clearCard()).observe(/** @type {Element} */ ($(".turn-card")));
 
 translate();
 labelControls();
@@ -1159,13 +1166,16 @@ function topEdge() {
 }
 
 function screenArea({ card: withCard = true } = {}) {
+  let left = 0;
   let right = innerWidth;
   if (withCard)
     for (const card of document.querySelectorAll(".turn-card:not([hidden])")) {
       const r = card.getBoundingClientRect();
-      if (r.width && r.left > innerWidth / 2) right = Math.min(right, r.left - 12);
+      if (!r.width) continue;
+      if (r.left > innerWidth - r.right) right = Math.min(right, r.left - 12);
+      else left = Math.max(left, r.right + 12);
     }
-  return { left: 0, top: topEdge() + 8, right, bottom: $(".dock").getBoundingClientRect().top - 8 };
+  return { left, top: topEdge() + 8, right, bottom: $(".dock").getBoundingClientRect().top - 8 };
 }
 
 function wholeMap() {
@@ -3378,6 +3388,44 @@ function setLit(next, { frame = true } = {}) {
   fitted = false;
   render(null, { hold: true });
   if (frame && next) frameLit();
+  else if (next) clearCard();
+}
+
+/** Pans, never zooms, so the Nodes the open turn card lights are not under it. */
+function clearCard() {
+  const card = /** @type {HTMLElement} */ ($(".turn-card"));
+  const lit = drawn.lit;
+  if (card.hidden || !lit?.size) return;
+  const c = card.getBoundingClientRect();
+  const v = camera.view();
+  const GAP = 12;
+  let top = Infinity;
+  let bottom = -Infinity;
+  let left = Infinity;
+  let right = -Infinity;
+  for (const id of lit) {
+    const r = map.rectOf(id);
+    if (!r) continue;
+    const s = { left: r.x * v.k + v.x, top: r.y * v.k + v.y, right: (r.x + r.w) * v.k + v.x, bottom: (r.y + r.h) * v.k + v.y };
+    if (s.right <= c.left - GAP || s.left >= c.right + GAP || s.bottom <= c.top - GAP || s.top >= c.bottom + GAP) continue;
+    top = Math.min(top, s.top);
+    bottom = Math.max(bottom, s.bottom);
+    left = Math.min(left, s.left);
+    right = Math.max(right, s.right);
+  }
+  if (top === Infinity) return;
+  const area = screenArea({ card: false });
+  const up = { dx: 0, dy: c.top - GAP - bottom, fits: top + c.top - GAP - bottom >= area.top };
+  const moves = [
+    up,
+    { dx: c.left - GAP - right, dy: 0, fits: left + c.left - GAP - right >= area.left },
+    { dx: c.right + GAP - left, dy: 0, fits: right + c.right + GAP - left <= area.right },
+  ].filter((m) => m.fits);
+  const { dx, dy } = moves.sort((a, b) => Math.abs(a.dx) + Math.abs(a.dy) - Math.abs(b.dx) - Math.abs(b.dy))[0] ?? up;
+  const before = litMove && sameView(v, litMove.after) ? litMove.before : v;
+  const after = { x: v.x + dx, y: v.y + dy, k: v.k };
+  camera.to(after.x, after.y, after.k, 220);
+  litMove = { before, after };
 }
 
 /** @param {boolean} on */
@@ -3502,7 +3550,7 @@ function dropLit() {
 }
 
 function atRest() {
-  return state.moment === null && !state.lit && turnCard.turn() === null && !timeline.playing();
+  return state.moment === null && !state.lit && turnCard.turn() === null && !turnCard.listing() && !timeline.playing();
 }
 
 function toRest() {

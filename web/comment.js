@@ -68,7 +68,7 @@ export function markLines(file, comments) {
   drawBands();
 }
 
-const NOTABLE = ".panel .md, .panel .pn-desc";
+const NOTABLE = ".panel .md";
 
 /** @param {Element} el */
 function nodeOf(el) {

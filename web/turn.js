@@ -6,7 +6,7 @@ import { icon } from "./icons.js";
 import { glyph } from "./glyph.js";
 import { pet } from "./pet.js";
 import { nameOf, notSentLine, pickSession } from "./sessions.js";
-import { kindWord, when } from "./timeline.js";
+import { kindWord, named, when } from "./timeline.js";
 
 /**
  * @typedef {import("./timeline.js").Turn} Turn
@@ -23,7 +23,7 @@ const reduced = matchMedia("(prefers-reduced-motion: reduce)");
  * @param {{node: (id: string) => {name: string, type: string} | null, turnOf: (id: string) => Turn | null,
  *   running: (key: string) => boolean, beadRect: (key: string) => DOMRect | null,
  *   fly: (id: string) => void, ping: (id: string | null) => void, light: (ids: string[] | null) => void,
- *   ask: (id: string, to?: string) => Promise<void>, sessions: () => string[], select: () => void, closed: () => void, floor: () => number, ceiling: () => number}} deps
+ *   ask: (id: string, to?: string) => Promise<void>, sessions: () => string[], pick: (key: string) => void, closed: () => void, floor: () => number, ceiling: () => number}} deps
  */
 export function createTurnCard(deps) {
   const el = document.createElement("section");
@@ -36,6 +36,9 @@ export function createTurnCard(deps) {
 
   /** @type {Point | null} */
   let point = null;
+  /** @type {Point[] | null} */
+  let list = null;
+  let aimX = NaN;
   /** @type {Turn | null} */
   let turn = null;
   /** @type {Detail | null} */
@@ -56,7 +59,8 @@ export function createTurnCard(deps) {
 
   /** @param {Point} next */
   function show(next) {
-    const same = point?.key === next.key;
+    const same = point?.key === next.key && !list;
+    list = null;
     point = next;
     const was = turn?.id;
     turn = next.turn ? deps.turnOf(next.turn) : null;
@@ -138,7 +142,39 @@ export function createTurnCard(deps) {
     });
   }
 
+  /** @param {Point[]} points */
+  function showList(points) {
+    if (list && list.length === points.length && list.every((p, i) => p.key === points[i].key)) return void hide();
+    pause();
+    list = points;
+    point = points[0];
+    turn = null;
+    detail = null;
+    parts = [];
+    asked = null;
+    el.hidden = lead.hidden = false;
+    draw();
+    el.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: reduced.matches ? 0 : 160, easing: "cubic-bezier(.2,.8,.2,1)" });
+  }
+
+  function drawList() {
+    const points = /** @type {Point[]} */ (list);
+    const keys = [...new Set(points.map((p) => p.session ?? ""))].filter(Boolean);
+    const times = points.map((p) => p.time).sort();
+    const head =
+      '<header class="tc-head"><span class="tc-who">' + keys.map((key) => pet(key, { size: 22, running: deps.running(key) })).join("") +
+      '<b class="tc-session">' + esc(keys.map(nameOf).join(" · ")) + '</b></span><span class="grow"></span>' +
+      '<button class="icon" data-act="close" data-tip="card.close">' + icon("close") + "</button></header>";
+    const rows = points
+      .map((p) => '<button class="tc-node" data-point="' + esc(p.key) + '">' + glyph(p.type, 14) + "<span>" + esc(named(p)) + '</span><span class="tc-kind">' + esc(kindWord(p)) + "</span></button>")
+      .join("");
+    el.classList.remove("says");
+    el.innerHTML = head + '<p class="tc-span">' + esc(t("tl.points", points.length, when(times[0]), when(times[times.length - 1]))) + '</p><div class="tc-rows"><div class="tc-list">' + rows + "</div></div>";
+    place();
+  }
+
   function draw() {
+    if (list) return drawList();
     if (!point) return;
     const who = point.session
       ? pet(point.session, { size: 22, running: deps.running(point.session) }) + '<b class="tc-session">' + esc(nameOf(point.session)) + "</b>"
@@ -182,7 +218,7 @@ export function createTurnCard(deps) {
       ? ""
       : asked || request
         ? state
-        : '<button class="tc-explain" data-act="ask">' + esc(t("turn.explain")) + "</button>";
+        : '<button class="tc-explain" data-act="ask">' + esc(t("turn.explain", point.session ? nameOf(point.session) : "")).replace("{face}", point.session ? pet(point.session, { size: 14, running: deps.running(point.session) }) : "") + "</button>";
     const notice = failed && !savedAt
       ? '<div class="tc-failed"><p><b>' + who + esc(t("delivery.failed")) + "</b></p>" +
         '<p class="nc-why">' + notSentLine(/** @type {{reason: string, detail: string}} */ (failed.delivery)) + '</p><div class="nc-resend">' +
@@ -192,7 +228,7 @@ export function createTurnCard(deps) {
     return (
       said +
       '<div class="tc-rows">' + rows + "</div>" + notice +
-      '<footer class="tc-foot"><button class="tc-explain" data-act="select">' + esc(t("card.selectTree")) + "</button>" + foot + "</footer>"
+      (foot ? '<footer class="tc-foot">' + foot + "</footer>" : "")
     );
   }
 
@@ -298,14 +334,15 @@ export function createTurnCard(deps) {
     if (!point || el.hidden) return;
     const bead = deps.beadRect(point.key);
     const w = el.offsetWidth;
-    const left = Math.max(12, innerWidth - 12 - w);
+    if (bead) aimX = bead.left + bead.width / 2;
+    const left = Math.max(12, Math.min(innerWidth - 12 - w, (Number.isNaN(aimX) ? innerWidth : aimX) - w / 2));
     el.style.left = left + "px";
     const above = innerHeight - deps.floor() + 10;
     el.style.bottom = above + "px";
     el.style.maxHeight = Math.max(120, innerHeight - above - deps.ceiling() - 12) + "px";
     const x = bead ? bead.left + bead.width / 2 : NaN;
     const foot = innerHeight - above;
-    lead.hidden = !(x > left + 12 && x < left + w - 12);
+    lead.hidden = !bead;
     lead.style.left = x + "px";
     lead.style.top = foot + "px";
     lead.style.height = Math.max(0, (bead ? bead.top + bead.height / 2 : foot) - foot) + "px";
@@ -317,6 +354,8 @@ export function createTurnCard(deps) {
     pause();
     el.hidden = lead.hidden = true;
     point = null;
+    list = null;
+    aimX = NaN;
     turn = null;
     detail = null;
     parts = [];
@@ -327,6 +366,8 @@ export function createTurnCard(deps) {
 
   el.addEventListener("click", async (e) => {
     const target = /** @type {HTMLElement} */ (e.target);
+    const row = /** @type {HTMLElement | null} */ (target.closest("[data-point]"));
+    if (row?.dataset.point) return deps.pick(row.dataset.point);
     const ref = /** @type {HTMLElement | null} */ (target.closest("[data-node]"));
     if (ref?.dataset.node) {
       pause();
@@ -334,7 +375,6 @@ export function createTurnCard(deps) {
     }
     const act = /** @type {HTMLElement | null} */ (target.closest("[data-act]"))?.dataset.act;
     if (act === "close") return hide();
-    if (act === "select") return deps.select();
     if (act === "said" && (getSelection()?.isCollapsed === false || !target.closest(".tc-said-box.over"))) return;
     if (act === "said" || act === "nodes") {
       unfolded[act] = !unfolded[act];
@@ -369,6 +409,7 @@ export function createTurnCard(deps) {
 
   return {
     show,
+    showList,
     update,
     relabel: draw,
     hide,
@@ -376,7 +417,8 @@ export function createTurnCard(deps) {
     toggle,
     step: (/** @type {number} */ by) => go(at + by),
     turn: () => turn?.id ?? null,
-    point: () => point?.key ?? null,
+    point: () => (list ? null : point?.key ?? null),
+    listing: () => !!list,
     says: () => !el.hidden && parts.length > 0,
     rect: () => (el.hidden ? null : el.getBoundingClientRect()),
   };

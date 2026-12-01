@@ -20,6 +20,7 @@ const FACE_ON = 22;
 const FACE_OFF = 18;
 const END_GRIP = 16;
 const PEEK_NAMES = 3;
+const MOST = 400;
 const KIND_ORDER = { add: 0, delete: 1, edit: 2 };
 
 /**
@@ -38,7 +39,7 @@ const KIND_ORDER = { add: 0, delete: 1, edit: 2 };
  * @param {{history: () => import("./history.js").History, moment: () => number | null,
  *   seen: () => number, seek: (index: number | null, how?: {step?: boolean}) => void,
  *   playing?: (on: boolean) => void, turns: () => Turn[], points: () => Points, lit: () => string | null, chosen: () => string | null,
- *   rest: () => boolean, home: () => void, pick: (point: Point) => void,
+ *   home: () => void, pick: (point: Point) => void, pickGroup: (points: Point[]) => void,
  *   running: (key: string) => boolean, peek: (points: Point[] | null) => void}} deps
  */
 export function createTimeline(deps) {
@@ -50,7 +51,7 @@ export function createTimeline(deps) {
     '<div class="tl-view"><div class="tl-strip">' +
     '<div class="tl-days"></div><i class="tl-seen"></i><i class="tl-handle"></i><div class="tl-beads"></div><div class="tl-beads tl-groups"></div>' +
     '</div><i class="tl-fade left"></i><i class="tl-fade right"></i></div>' +
-    '<div class="tl-tip"></div><div class="tl-peek slip" aria-hidden="true"></div>' +
+    '<div class="tl-tip"></div><i class="tl-aim"></i><div class="tl-peek slip" aria-hidden="true"></div>' +
     '<div class="tl-over"><div class="tl-lens" data-tip="time.section"></div><div class="tl-marks"></div></div></div>' +
     '<button class="txt tl-now"' + (savedAt ? ">" + esc(t("ws.saved", savedAt)) : ' data-t="time.now">') + "</button>";
   document.body.append(el);
@@ -64,6 +65,7 @@ export function createTimeline(deps) {
   const seenMark = /** @type {HTMLElement} */ (el.querySelector(".tl-seen"));
   const handle = /** @type {HTMLElement} */ (el.querySelector(".tl-handle"));
   const tip = /** @type {HTMLElement} */ (el.querySelector(".tl-tip"));
+  const aim = /** @type {HTMLElement} */ (el.querySelector(".tl-aim"));
   const peekEl = /** @type {HTMLElement} */ (el.querySelector(".tl-peek"));
   const nowButton = /** @type {HTMLButtonElement} */ (el.querySelector(".tl-now"));
   const playButton = /** @type {HTMLButtonElement} */ (el.querySelector(".tl-play"));
@@ -91,6 +93,7 @@ export function createTimeline(deps) {
   let from = 0;
   let sized = false;
   let opening = 1;
+  let tightest = 1;
   /** @type {number | null | undefined} */
   let followed;
   /** @type {string | null | undefined} */
@@ -133,9 +136,13 @@ export function createTimeline(deps) {
     xs = events.map((e) => x(e.time));
     byKey = new Map(deps.points().points.map((p) => [p.key, p]));
     beadXs = new Map([...byKey.values()].map((p) => [p.key, x(p.time)]));
+    const sorted = [...beadXs.values()].sort((a, b) => a - b);
+    tightest = 1;
+    for (let i = 1; i < sorted.length; i++) if (sorted[i] - sorted[i - 1] > 1e-9) tightest = Math.min(tightest, sorted[i] - sorted[i - 1]);
   }
 
-  const most = () => Math.max(1, beadXs.size / 4, xs.length / 12);
+  // Deep enough that the closest two points that differ in time stand a face apart.
+  const most = () => Math.min(MOST, Math.max(1, (FACE_ON + 2) / (tightest * (track.clientWidth || innerWidth))));
 
   /** @param {number} z @param {number} start */
   function setSection(z, start) {
@@ -154,6 +161,7 @@ export function createTimeline(deps) {
     marks.style.setProperty("--b", pct(from + 1 / zoom));
     tickBeads();
     sayPlay();
+    el.dispatchEvent(new Event("section"));
   }
 
   function sayPlay() {
@@ -264,6 +272,8 @@ export function createTimeline(deps) {
     /** @type {Map<Tree, HTMLElement>} */
     const kept = new Map();
     groupEls = [];
+    /** @type {typeof units} */
+    const groupUnits = [];
     for (const u of units) {
       if (!u.tree.kids.length) {
         shownX.set(u.tree.keys[0], u.x);
@@ -282,6 +292,7 @@ export function createTimeline(deps) {
       looks(one, u);
       kept.set(u.tree, one);
       groupEls.push(one);
+      groupUnits.push(u);
     }
     for (const [tree, one] of groupFor) if (!kept.has(tree)) one.remove();
     groupFor = kept;
@@ -302,6 +313,17 @@ export function createTimeline(deps) {
       const gap = room(u.x);
       if (bead.dataset.session) bead.classList.toggle("face", gap >= (bead.classList.contains("face") ? FACE_OFF : FACE_ON));
     }
+    groupUnits.forEach((u, i) => {
+      const one = groupEls[i];
+      const key = u.tree.sessions.size === 1 ? u.tree.session : null;
+      const face = !!key && room(u.x) >= (one.classList.contains("face") ? FACE_OFF : FACE_ON);
+      one.classList.toggle("face", face);
+      for (const kind of ["add", "edit", "delete"]) one.classList.toggle("k-" + kind, face && u.tree.kind === kind);
+      const look = face && key ? key + "|" + u.tree.keys.length + "|" + deps.running(key) : "";
+      if (one.dataset.look === look) return;
+      one.dataset.look = look;
+      one.innerHTML = face && key ? pet(key, { size: 14, running: deps.running(key) }) + '<b class="tl-n">' + u.tree.keys.length + "</b>" : "";
+    });
     show();
   }
 
@@ -338,7 +360,6 @@ export function createTimeline(deps) {
     const at = [...beadXs.values()];
     const gap = ((Math.max(...at) - Math.min(...at)) * width) / (at.length - 1);
     opening = gap < BEAD_GAP ? Math.min(BEAD_GAP / Math.max(gap, 0.01), most()) : 1;
-    el.classList.toggle("dense", opening > 1.0001);
     if (sized) return;
     sized = true;
     if (opening > 1.0001) setSection(opening, 1);
@@ -427,7 +448,7 @@ export function createTimeline(deps) {
       one?.classList.toggle("on", !chosen && !!lit && group.ids.includes(lit));
       one?.classList.toggle("chosen", !!chosen && group.ids.includes(chosen));
     });
-    if (!savedAt) nowButton.disabled = deps.rest();
+    if (!savedAt) nowButton.disabled = moment === null;
     el.classList.toggle("past", moment !== null);
     track.setAttribute("aria-valuenow", String(moment === null ? history.last + 1 : moment));
     const label = moment === null ? t("time.now") : when(history.events[moment].time);
@@ -464,7 +485,9 @@ export function createTimeline(deps) {
     const group = merged[Number(el.dataset.group)];
     const z0 = zoom;
     const f0 = from;
-    const z1 = Math.min(most(), Math.max(zoom, (BEAD_SLIDE * 1.15) / Math.max(1e-9, group.h * (track.clientWidth || innerWidth))));
+    const apart = (BEAD_SLIDE * 1.15) / Math.max(1e-9, group.h * (track.clientWidth || innerWidth));
+    if (apart > most()) return deps.pickGroup(group.ids.map((id) => /** @type {Point} */ (byKey.get(id))));
+    const z1 = Math.min(most(), Math.max(zoom, apart));
     const f1 = group.x - 1 / z1 / 2;
     const start = performance.now();
     const frame = (/** @type {number} */ now) => {
@@ -572,10 +595,10 @@ export function createTimeline(deps) {
     const index = indexAt(clientX);
     const history = deps.history();
     if (index === null) {
-      tip.innerHTML = esc(t("time.now"));
+      tip.innerHTML = esc(t(deps.moment() === null ? "time.now" : "time.back"));
     } else {
       const event = history.events[index];
-      tip.innerHTML = "<b>" + esc(when(event.time)) + "</b> " + esc(describeTally(tally(event))) +
+      tip.innerHTML = "<b>" + esc(t("time.goto", when(event.time))) + "</b> " + esc(describeTally(tally(event))) +
         (index === deps.seen() ? '<span class="tip-seen">' + esc(t("time.seen")) + "</span>" : "");
     }
     const r = track.getBoundingClientRect();
@@ -583,6 +606,8 @@ export function createTimeline(deps) {
     const x = r.left + ((index === null ? 1 : xs[index]) - from) * zoom * r.width;
     tip.style.left = Math.min(innerWidth - 8 - half, Math.max(8 + half, x)) - r.left + "px";
     tip.classList.add("on");
+    aim.style.left = x - r.left + "px";
+    aim.classList.toggle("on", index !== null && index !== deps.moment());
   }
 
   function open() {
@@ -759,7 +784,7 @@ export function createTimeline(deps) {
   };
   over.addEventListener("pointerup", letGo);
   over.addEventListener("pointercancel", letGo);
-  over.addEventListener("dblclick", () => (zoom > 1.0001 ? setSection(1, 0) : setSection(opening, 1)));
+  over.addEventListener("dblclick", () => setSection(1, 0));
 
   playButton.addEventListener("click", () => toggle());
   nowButton.addEventListener("click", () => deps.home());
@@ -832,7 +857,11 @@ export function createTimeline(deps) {
 
   /** @param {string} id */
   function beadRect(id) {
-    return shownFor(id)?.getBoundingClientRect() ?? null;
+    const r = shownFor(id)?.getBoundingClientRect();
+    if (!r) return null;
+    const view = track.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    return x < view.left || x > view.right ? null : r;
   }
 
   /** @param {string | null} key */

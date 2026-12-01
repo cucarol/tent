@@ -7,6 +7,11 @@
 - A session's new look shows at once in the turn card, the Node panels and the comment box that are already open.
 - Right-clicking a Node outlines it for the menu and leaves the tree as it is; the Node is selected when a menu entry runs.
 - The text of an open Node, what an Agent said in a turn and a comment's words can be selected and copied again, so a passage can be quoted in a comment.
+- A point's card opens above the point and follows it along the timeline, joined to it by a line; the tree moves aside so the card does not cover the Nodes it lights.
+- The card's button names the session it asks to explain the turn, and its play button says it plays the explanation; the button that only selected the card's Nodes is gone, since opening the card already lights them.
+- Zoomed in, the timeline shows the overview with its frame, so the stretch shown can be dragged, resized or widened to the whole history again.
+- The timeline zooms in until the closest points stand apart, a gathered point from one session shows that session's face with a count, and points that cannot stand apart open a card listing them.
+- Resting the pointer on the timeline marks the moment a click goes back to; the frame and the replay button say what they do, and Now at the present reads as a state rather than a button.
 
 ## 0.3.0
 
