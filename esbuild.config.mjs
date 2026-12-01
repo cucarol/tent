@@ -132,7 +132,6 @@ const crossAgentEdits = {
       "new URL('../bin/cross-agent.mjs', import.meta.url)",
       "new URL('./cross-agent.mjs', import.meta.url)",
     ],
-    ["import { recordEntry } from '../bin/entry.mjs';", "const recordEntry = () => {};"],
   ],
 };
 

@@ -349,9 +349,22 @@ test("the DSH package carries cross-agent's inbox, and its tools run the package
   Object.assign(process.env, env);
   const plugin = await import(pathToFileURL(path.join(bundle, "cross-agent-dsh.mjs")).href);
   const tools: { name: string; execute: (a: object, exec: object) => Promise<string> }[] = [];
+  const effects: (() => void)[] = [];
+  t.after(() =>
+    effects
+      .splice(0)
+      .reverse()
+      .forEach((stop) => stop()),
+  );
   plugin.apply({
-    tools: { register: (tool: (typeof tools)[number]) => tools.push(tool) },
-    effect: () => {},
+    tools: {
+      register: (tool: (typeof tools)[number]) => (tools.push(tool), () => {}),
+    },
+    effect: (start: () => (() => void) | void) => {
+      const stop = start();
+      if (stop) effects.push(stop);
+      return () => {};
+    },
   });
   assert.deepEqual(
     tools.map(({ name }) => name),
