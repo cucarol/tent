@@ -90,6 +90,7 @@ export const wordsZh = {
   "time.goto": (when) => "回到 " + when,
   "time.viewing": (when) => when + " 的图谱",
   "time.section": "拖动换一段，拖两边改长短，双击看全部",
+  "time.zoom": "放大倍数",
   "time.seen": "上次查看",
   "time.created": (n) => n + " 个新建",
   "time.changed": (n) => n + " 个修改",

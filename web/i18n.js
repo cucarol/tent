@@ -134,6 +134,7 @@ const words = {
   "time.goto": (when) => "Go back to " + when,
   "time.viewing": (when) => "Graph at " + when,
   "time.section": "Drag to move, drag an edge to resize, double-click to see it all",
+  "time.zoom": "Zoom",
   "time.seen": "Last visit",
   "time.created": (n) => n + " created",
   "time.changed": (n) => n + " changed",

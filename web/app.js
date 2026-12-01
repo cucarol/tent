@@ -76,6 +76,8 @@ const kindMenu = $(".kind-menu");
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
 const READABLE = 0.7;
 const LEGIBLE = 0.8;
+/** Up to this many Nodes on the tree, lighting fades instead of switching. */
+const FEW = 300;
 /** @type {Filter[]} */
 const FILTERS = ["hollow", "changes", "comments", "problems"];
 /** @type {Filter[]} */
@@ -484,6 +486,9 @@ function setShown(shown) {
     for (const id of one.nodes) showers.set(id, [...(showers.get(id) ?? []), key]);
   shownNodes = showers.size ? new Set(showers.keys()) : null;
 }
+
+/** Each Node with each session showing it and when, so a new show can be told from one already on the page. */
+const showings = () => new Set(Object.entries(state.shown).flatMap(([key, one]) => one.nodes.map((id) => id + "|" + key + "|" + one.time)));
 
 /** @param {string} key */
 const shownIds = (key) => (state.shown[key]?.nodes ?? []).filter((id) => state.tree.byId.has(id));
@@ -899,6 +904,7 @@ function render(anchor = state.selected ?? state.tree.roots[0]?.id ?? null, { ho
     room: { w: whole.right - whole.left - 80, h: whole.bottom - whole.top - 80 },
   };
   map.render({ roots: state.tree.roots, kidsOf, label: (n, d) => label(n, d, chained), panels: blocksOf, instant, plan });
+  document.body.classList.toggle("few", world.querySelectorAll(".label, .p").length <= FEW);
   if (plan.resplit) state.resplit = false;
   drawn.tint = drawn.fresh ? drawnFor(drawn.fresh) : null;
   timeline.show();
@@ -4386,9 +4392,14 @@ function listen() {
     turnCard.update(state.turns);
   });
   source.addEventListener("shown", (message) => {
+    const before = showings();
     setShown(JSON.parse(/** @type {MessageEvent} */ (message).data).shown);
     if (state.lit?.from === "shown") state.lit.ids = new Set(shownIds(state.lit.key));
-    if (state.moment === null) render(null, { hold: true });
+    if (state.moment !== null) return;
+    render(null, { hold: true });
+    const fresh = [...showings()].filter((one) => !before.has(one));
+    for (const f of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll(".sf")))
+      if (fresh.includes(f.closest("[data-id]")?.getAttribute("data-id") + "|" + f.dataset.shown + "|" + state.shown[f.dataset.shown ?? ""]?.time)) f.classList.add("arrive");
   });
   source.addEventListener("points", (message) => {
     const points = JSON.parse(/** @type {MessageEvent} */ (message).data).points;

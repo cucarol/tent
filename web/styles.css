@@ -35,6 +35,7 @@
 
 :root {
   color-scheme: light;
+  --sess: 55% 52%;
   --canvas: #f7f7f5;
   --surface: #ffffff;
   --text: #1d1c1a;
@@ -73,6 +74,7 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --sess: 60% 67%;
   --canvas: #131312;
   --surface: #1e1d1b;
   --text: #e2e0dc;
@@ -112,6 +114,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
+    --sess: 60% 67%;
     --canvas: #131312;
     --surface: #1e1d1b;
     --text: #e2e0dc;
@@ -877,6 +880,15 @@ a {
   opacity: 0.3;
 }
 
+/* Lighting fades in only on a small tree: hundreds of Nodes changing opacity at once drop frames. */
+body.few .label > .line {
+  transition: background-color 0.1s, box-shadow 0.1s, opacity 0.15s var(--ease);
+}
+
+body.few .p {
+  transition: background-color 0.1s, color 0.1s, opacity 0.15s var(--ease);
+}
+
 .label.stale .name {
   text-decoration: underline dotted 1.5px var(--danger);
   text-underline-offset: 3px;
@@ -1062,6 +1074,21 @@ a {
 
 .sf.dim {
   opacity: 0.28;
+}
+
+.sf.arrive > .pet {
+  animation: sf-arrive 0.28s var(--ease);
+}
+
+@keyframes sf-arrive {
+  0% {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
 }
 
 .sf-more {
@@ -2466,7 +2493,7 @@ body:has(.turn-card.playing) .top .group:not(:hover) {
   position: relative;
   flex: 1;
   align-self: stretch;
-  margin: 0 8px;
+  margin: 0 18px;
   outline: none;
   touch-action: none;
 }
@@ -2495,6 +2522,53 @@ body:has(.turn-card.playing) .top .group:not(:hover) {
   inset: 0;
 }
 
+/* Joins the overview's frame to the ends of the timeline, so a narrower frame reads as a closer look. */
+.tl-cone {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 100%;
+  height: calc(50% + 2px);
+  display: none;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.timeline.open .tl-cone {
+  top: 60%;
+  height: calc(40% + 2px);
+}
+
+.timeline.zoomed .tl-cone {
+  display: block;
+}
+
+.tl-cone polygon {
+  fill: color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.tl-cone line {
+  stroke: color-mix(in srgb, var(--text) 14%, transparent);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.tl-zoom {
+  position: absolute;
+  right: 10px;
+  bottom: 3px;
+  display: none;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline.zoomed .tl-zoom {
+  display: block;
+}
+
 .tl-strip {
   position: absolute;
   top: 0;
@@ -2503,8 +2577,9 @@ body:has(.turn-card.playing) .top .group:not(:hover) {
   width: 100%;
 }
 
+/* Ten pixels past each end, so a face or the Now marker at either end shows whole. */
 .timeline.zoomed .tl-view {
-  clip-path: inset(-40px 0 -10px 0);
+  clip-path: inset(-40px -10px -10px -10px);
 }
 
 .tl-fade {
@@ -2518,12 +2593,12 @@ body:has(.turn-card.playing) .top .group:not(:hover) {
 }
 
 .tl-fade.left {
-  left: 0;
+  left: -10px;
   background: linear-gradient(to right, var(--surface), transparent);
 }
 
 .tl-fade.right {
-  right: 0;
+  right: -10px;
   background: linear-gradient(to left, var(--surface), transparent);
 }
 
@@ -2577,7 +2652,7 @@ body:has(.turn-card.playing) .top .group:not(:hover) {
   top: 5px;
   width: 1px;
   height: 7px;
-  background: hsl(var(--h) 38% 54%);
+  background: hsl(var(--h) var(--sess));
 }
 
 .tl-marks i.none {
@@ -2843,136 +2918,100 @@ body:has(.turn-card.playing) .top .group:not(:hover) {
   position: absolute;
   inset: 0;
   pointer-events: none;
+  transition: transform 0.16s var(--ease);
 }
 
+.timeline.open .tl-beads {
+  transform: translateY(10%);
+}
+
+/* One object at every size: --d is its width in pixels and --t how far it has grown from dot to face. */
 .tl-bead {
   position: absolute;
   top: 50%;
   display: grid;
   place-items: center;
-  width: 16px;
-  height: 16px;
-  margin: -8px 0 0 -8px;
-  border-radius: 50%;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
   pointer-events: none;
-  transition: top 0.16s var(--ease);
-}
-
-.timeline.open .tl-bead {
-  top: 60%;
-}
-
-.tl-bead {
-  --edit-fill: 45%;
-  --c: color-mix(in oklab, color-mix(in oklab, hsl(var(--h) 38% 54%), hsl(var(--h2, var(--h)) 38% 54%) var(--m, 0%)), var(--text-3) var(--g, 0%));
+  --c: color-mix(in oklab, color-mix(in oklab, hsl(var(--h) var(--sess)), hsl(var(--h2, var(--h)) var(--sess)) var(--m, 0%)), var(--text-3) var(--g, 0%));
   --ring: var(--canvas);
-}
-
-:root[data-theme="dark"] .tl-bead {
-  --c: color-mix(in oklab, color-mix(in oklab, hsl(var(--h) 34% 64%), hsl(var(--h2, var(--h)) 34% 64%) var(--m, 0%)), var(--text-3) var(--g, 0%));
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .tl-bead {
-    --c: color-mix(in oklab, color-mix(in oklab, hsl(var(--h) 34% 64%), hsl(var(--h2, var(--h)) 34% 64%) var(--m, 0%)), var(--text-3) var(--g, 0%));
-  }
+  --px: calc(14 / var(--d, 8) / var(--k, 1));
+  scale: calc(var(--d, 8) / 14 * var(--k, 1));
+  transition: scale 0.14s var(--ease), opacity 0.16s var(--ease);
 }
 
 .timeline.open .tl-bead {
   --ring: var(--slip);
 }
 
+.tl-bead::before,
+.tl-bead::after,
+.tl-bead > .pet {
+  grid-area: 1 / 1;
+}
+
+/* A circle while small; grown, it takes the head's wider-than-tall rounded square. */
 .tl-bead::before {
   content: "";
-  width: calc(7px * var(--s, 1));
-  height: calc(7px * var(--s, 1));
+  width: 14px;
+  height: 14px;
+  border-radius: calc((50 - 18 * var(--t, 0)) * 1%);
+  scale: calc(1 - 0.03 * var(--t, 0)) calc(1 - 0.157 * var(--t, 0));
+  background: color-mix(in oklab, var(--c) calc((1 - var(--o, 0)) * 100%), var(--ring));
+  box-shadow: inset 0 0 0 calc(var(--o, 0) * 1.6px * var(--px)) var(--c), 0 0 0 calc(1.5px * var(--px)) var(--ring);
+}
+
+/* A gathered point carries its count there instead. */
+.tl-bead.k-add:not(.tl-group)::after {
+  content: "";
+  align-self: start;
+  justify-self: end;
+  width: 3px;
+  height: 3px;
   border-radius: 50%;
-  background: color-mix(in oklab, var(--c) calc((1 - var(--e, 0) - var(--o, 0)) * 100% + var(--e, 0) * var(--edit-fill)), var(--ring));
-  box-shadow: inset 0 0 0 calc(var(--o, 0) * 1.5px) var(--c), 0 0 0 1.5px var(--ring);
-  transition: transform 0.14s var(--ease), box-shadow 0.14s var(--ease), opacity 0.16s var(--ease);
+  translate: 40% -40%;
+  background: var(--text-2);
+  box-shadow: 0 0 0 calc(1.5px * var(--px)) var(--ring);
 }
 
 .tl-bead.grouped {
   visibility: hidden;
 }
 
-.tl-bead::before,
+/* Positioned, so it paints above the scaled body before it. */
 .tl-bead > .pet {
-  grid-area: 1 / 1;
+  position: relative;
 }
 
-.tl-bead > .pet {
-  opacity: 0;
-  transition: opacity 0.16s var(--ease), transform 0.14s var(--ease);
+.timeline .tl-bead > .pet .p-head {
+  fill: none;
 }
 
-.tl-bead.face::before,
-.tl-bead.face.faint::before {
-  opacity: 0;
+.tl-bead > .pet .p-eyes {
+  opacity: var(--eyes, 0);
 }
 
-.tl-bead.face > .pet {
-  opacity: 1;
+.tl-bead.k-delete > .pet .p-eyes {
+  fill: var(--c);
+  stroke: var(--c);
 }
 
-.tl-bead.face.faint > .pet {
+.tl-bead.faint {
   opacity: 0.22;
 }
 
-.tl-bead.k-edit > .pet .p-head {
-  fill-opacity: 0.45;
-}
-
-.tl-bead.k-delete > .pet {
-  --hollow: hsl(var(--h) 44% 52%);
-}
-
-:root[data-theme="dark"] .tl-bead.k-delete > .pet {
-  --hollow: hsl(var(--h) 38% 63%);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .tl-bead.k-delete > .pet {
-    --hollow: hsl(var(--h) 38% 63%);
-  }
-}
-
-.timeline .tl-bead.k-delete > .pet .p-head {
-  fill: none;
-  stroke: var(--hollow);
-  stroke-width: 6;
-}
-
-.timeline .tl-bead.k-delete > .pet .p-eyes {
-  fill: var(--hollow);
-  stroke: var(--hollow);
-}
-
-.tl-bead.face.near > .pet {
-  transform: scale(1.15);
-}
-
-.tl-bead.face.on > .pet,
-.tl-bead.face.ringed > .pet,
-.tl-bead.face.chosen > .pet {
-  transform: scale(1.3);
-}
-
-.tl-group {
-  width: calc(16px * var(--s));
-  height: calc(16px * var(--s));
-  margin: calc(-8px * var(--s)) 0 0 calc(-8px * var(--s));
-}
-
-.tl-group.face {
-  width: 16px;
-  height: 16px;
-  margin: -8px 0 0 -8px;
+.tl-bead.near {
+  --k: 1.2;
 }
 
 .tl-n {
   position: absolute;
-  left: calc(100% - 5px);
+  scale: var(--px);
+  transform-origin: 0 100%;
+  opacity: var(--eyes, 0);
+  left: calc(100% - 3px);
   top: -6px;
   min-width: 13px;
   height: 13px;
@@ -3002,33 +3041,22 @@ body:has(.turn-card.playing) .top .group:not(:hover) {
   display: block;
 }
 
-.tl-bead.faint::before {
-  opacity: 0.22;
-}
-
-.tl-bead.near::before {
-  transform: scale(1.4);
-}
-
 .tl-bead.on {
   z-index: 1;
+  --k: 1.3;
 }
 
-.tl-bead.on::before,
-.timeline.open .tl-bead.on::before {
-  transform: scale(1.3);
-  box-shadow: 0 0 0 1.5px var(--canvas), 0 0 0 2.8px var(--accent);
+.tl-bead.on::before {
+  box-shadow: inset 0 0 0 calc(var(--o, 0) * 1.6px * var(--px)) var(--c), 0 0 0 calc(1.5px * var(--px)) var(--canvas), 0 0 0 calc(2.8px * var(--px)) var(--accent);
 }
 
 .tl-bead.chosen {
   z-index: 2;
+  --k: 1.5;
 }
 
-.tl-bead.chosen::before,
-.timeline.open .tl-bead.chosen::before {
-  background: hsl(var(--h) 55% 50%);
-  transform: scale(1.75);
-  box-shadow: 0 0 0 1.2px var(--canvas), 0 0 0 2.2px hsl(var(--h) 55% 50%);
+.tl-bead.chosen::before {
+  box-shadow: inset 0 0 0 calc(var(--o, 0) * 1.6px * var(--px)) var(--c), 0 0 0 calc(1.2px * var(--px)) var(--canvas), 0 0 0 calc(2.2px * var(--px)) var(--c);
 }
 
 
@@ -5187,7 +5215,8 @@ ins.df {
   }
 
   .line .name,
-  .p .pt {
+  .p .pt,
+  .sf.arrive > .pet {
     animation: none !important;
   }
 }
@@ -5555,7 +5584,7 @@ ins.df {
 }
 
 .pet .p-head {
-  fill: hsl(var(--h) 44% 62%);
+  fill: hsl(var(--h) var(--sess));
 }
 
 .pet .p-eyes {
@@ -5574,20 +5603,12 @@ ins.df {
   visibility: hidden;
 }
 
-:root[data-theme="dark"] .pet .p-head {
-  fill: hsl(var(--h) 38% 63%);
-}
-
 :root[data-theme="dark"] .pet .p-eyes {
   fill: #161514;
   stroke: #161514;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .pet .p-head {
-    fill: hsl(var(--h) 38% 63%);
-  }
-
   :root:not([data-theme="light"]) .pet .p-eyes {
     fill: #161514;
     stroke: #161514;
@@ -5712,12 +5733,11 @@ body.carrying * {
 
 .tl-bead.ringed {
   z-index: 1;
+  --k: 1.3;
 }
 
-.tl-bead.ringed::before,
-.timeline.open .tl-bead.ringed::before {
-  transform: scale(1.4);
-  box-shadow: 0 0 0 1.5px var(--canvas), 0 0 0 2.8px hsl(var(--h) 55% 50%);
+.tl-bead.ringed::before {
+  box-shadow: inset 0 0 0 calc(var(--o, 0) * 1.6px * var(--px)) var(--c), 0 0 0 calc(1.5px * var(--px)) var(--canvas), 0 0 0 calc(2.8px * var(--px)) var(--c);
 }
 
 .msg-dot {

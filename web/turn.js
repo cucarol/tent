@@ -75,7 +75,7 @@ export function createTurnCard(deps) {
     if (!same) unfolded = { said: unfolded.said && turn?.id === was, nodes: next.nodes.length <= NODES_OPEN };
     el.hidden = lead.hidden = false;
     draw();
-    if (!same) el.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: reduced.matches ? 0 : 160, easing: "cubic-bezier(.2,.8,.2,1)" });
+    if (!same) rise();
     if (same || !turn || detail) return Promise.resolve();
     return fetchDetail(false);
   }
@@ -154,7 +154,17 @@ export function createTurnCard(deps) {
     asked = null;
     el.hidden = lead.hidden = false;
     draw();
-    el.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: reduced.matches ? 0 : 160, easing: "cubic-bezier(.2,.8,.2,1)" });
+    rise();
+  }
+
+  /** Opens the card out of its point: the line grows up from the point and the card unfolds from where the line meets it. */
+  function rise() {
+    if (reduced.matches) return;
+    const r = el.getBoundingClientRect();
+    const x = Number.isNaN(aimX) ? r.width / 2 : Math.min(r.width, Math.max(0, aimX - r.left));
+    const easing = "cubic-bezier(.2,.8,.2,1)";
+    el.animate([{ opacity: 0, transform: "scale(.94)", transformOrigin: x + "px 100%" }, { opacity: 1, transform: "none", transformOrigin: x + "px 100%" }], { duration: 170, easing });
+    if (!lead.hidden) lead.animate([{ transform: "scaleY(0)", transformOrigin: "0 100%" }, { transform: "none", transformOrigin: "0 100%" }], { duration: 120, easing });
   }
 
   function drawList() {

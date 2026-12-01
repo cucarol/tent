@@ -16,8 +16,10 @@ const SETTLE_AFTER = 120;
 const SETTLE_MS = 150;
 const NEAR = 8;
 const BEAD_GAP = 28;
-const FACE_ON = 22;
-const FACE_OFF = 18;
+const DOT = 8;
+const FACE = 14;
+const GROW_FROM = 9;
+const GROW_TO = 24;
 const END_GRIP = 16;
 const PEEK_NAMES = 3;
 const MOST = 400;
@@ -48,12 +50,14 @@ export function createTimeline(deps) {
   el.innerHTML =
     '<button class="icon tl-play" data-tip="time.play" data-key="K"><span class="play">' + icon("play") + '</span><span class="pause">' + icon("pause") + "</span></button>" +
     '<div class="tl-track" tabindex="0" role="slider" aria-valuemin="0">' +
+    '<svg class="tl-cone" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polygon/><line x1="0" y1="0" y2="100"/><line x1="100" y1="0" y2="100"/></svg>' +
     '<div class="tl-view"><div class="tl-strip">' +
     '<div class="tl-days"></div><i class="tl-seen"></i><i class="tl-handle"></i><div class="tl-beads"></div><div class="tl-beads tl-groups"></div>' +
     '</div><i class="tl-fade left"></i><i class="tl-fade right"></i></div>' +
     '<div class="tl-tip"></div><i class="tl-aim"></i><div class="tl-peek slip" aria-hidden="true"></div>' +
     '<div class="tl-over"><div class="tl-lens" data-tip="time.section"></div><div class="tl-marks"></div></div></div>' +
-    '<button class="txt tl-now"' + (savedAt ? ">" + esc(t("ws.saved", savedAt)) : ' data-t="time.now">') + "</button>";
+    '<button class="txt tl-now"' + (savedAt ? ">" + esc(t("ws.saved", savedAt)) : ' data-t="time.now">') + "</button>" +
+    '<span class="tl-zoom" data-tip="time.zoom"></span>';
   document.body.append(el);
   const banner = document.createElement("div");
   banner.className = "moment slip";
@@ -74,6 +78,8 @@ export function createTimeline(deps) {
   const strip = /** @type {HTMLElement} */ (el.querySelector(".tl-strip"));
   const lens = /** @type {HTMLElement} */ (el.querySelector(".tl-lens"));
   const marks = /** @type {HTMLElement} */ (el.querySelector(".tl-marks"));
+  const cone = /** @type {SVGElement} */ (el.querySelector(".tl-cone"));
+  const zoomText = /** @type {HTMLElement} */ (el.querySelector(".tl-zoom"));
 
   /** @type {number[]} */
   let xs = [];
@@ -142,7 +148,7 @@ export function createTimeline(deps) {
   }
 
   // Deep enough that the closest two points that differ in time stand a face apart.
-  const most = () => Math.min(MOST, Math.max(1, (FACE_ON + 2) / (tightest * (track.clientWidth || innerWidth))));
+  const most = () => Math.min(MOST, Math.max(1, GROW_TO / (tightest * (track.clientWidth || innerWidth))));
 
   /** @param {number} z @param {number} start */
   function setSection(z, start) {
@@ -159,6 +165,12 @@ export function createTimeline(deps) {
     lens.style.width = pct(1 / zoom);
     marks.style.setProperty("--a", pct(from));
     marks.style.setProperty("--b", pct(from + 1 / zoom));
+    const a = (from * 100).toFixed(3);
+    const b = ((from + 1 / zoom) * 100).toFixed(3);
+    cone.querySelector("polygon")?.setAttribute("points", "0,0 100,0 " + b + ",100 " + a + ",100");
+    cone.querySelectorAll("line")[0].setAttribute("x2", a);
+    cone.querySelectorAll("line")[1].setAttribute("x2", b);
+    zoomText.textContent = "×" + (zoom < 10 ? zoom.toFixed(1) : String(Math.round(zoom)));
     tickBeads();
     sayPlay();
     el.dispatchEvent(new Event("section"));
@@ -230,7 +242,7 @@ export function createTimeline(deps) {
   }
 
   function draw() {
-    /** @type {{tree: Tree, faded: boolean, x: number, s: number, g: number, e: number, o: number, h2: number, m: number}[]} */
+    /** @type {{tree: Tree, faded: boolean, x: number, s: number, g: number, o: number, h2: number, m: number}[]} */
     const units = [];
     /** @param {Tree} tree @param {{tree: Tree, k: number}[]} up @param {boolean} faded */
     const walk = (tree, up, faded) => {
@@ -239,7 +251,6 @@ export function createTimeline(deps) {
       let x = tree.x;
       let s = grown(tree);
       let g = tree.session ? 0 : 1;
-      let e = tree.kind === "edit" ? 1 : 0;
       let o = tree.kind === "delete" ? 1 : 0;
       let h2 = 0;
       let m = 0;
@@ -247,23 +258,20 @@ export function createTimeline(deps) {
         x += (to.x - x) * by;
         s += (grown(to) - s) * by;
         g += ((to.session ? 0 : 1) - g) * by;
-        e += ((to.kind === "edit" ? 1 : 0) - e) * by;
         o += ((to.kind === "delete" ? 1 : 0) - o) * by;
         if (!m && by > 0 && to.session && to.session !== tree.session) {
           h2 = hueOf(to.session);
           m = by;
         }
       }
-      units.push({ tree, faded, x, s, g, e, o, h2, m });
+      units.push({ tree, faded, x, s, g, o, h2, m });
     };
     for (const { tree, faded } of trees) walk(tree, [], faded);
     merged = [];
     shownX = new Map();
-    const looks = (/** @type {HTMLElement} */ one, /** @type {{tree: Tree, x: number, s: number, g: number, e: number, o: number, h2: number, m: number}} */ u) => {
+    const looks = (/** @type {HTMLElement} */ one, /** @type {{tree: Tree, x: number, s: number, g: number, o: number, h2: number, m: number}} */ u) => {
       one.style.left = pct(u.x);
-      one.style.setProperty("--s", u.s.toFixed(3));
       one.style.setProperty("--g", (u.g * 100).toFixed(1) + "%");
-      one.style.setProperty("--e", u.e.toFixed(3));
       one.style.setProperty("--o", u.o.toFixed(3));
       one.style.setProperty("--h", String(u.tree.session ? hueOf(u.tree.session) : u.h2));
       one.style.setProperty("--h2", String(u.m ? u.h2 : u.tree.session ? hueOf(u.tree.session) : 0));
@@ -309,22 +317,28 @@ export function createTimeline(deps) {
       bead.classList.toggle("grouped", !u);
       if (!u) continue;
       looks(bead, u);
-      // A face shows from FACE_ON apart and goes below FACE_OFF, so a point near the line does not flicker.
-      const gap = room(u.x);
-      if (bead.dataset.session) bead.classList.toggle("face", gap >= (bead.classList.contains("face") ? FACE_OFF : FACE_ON));
+      grow(bead, u.s, bead.dataset.session ? room(u.x) : 0);
     }
     groupUnits.forEach((u, i) => {
       const one = groupEls[i];
       const key = u.tree.sessions.size === 1 ? u.tree.session : null;
-      const face = !!key && room(u.x) >= (one.classList.contains("face") ? FACE_OFF : FACE_ON);
-      one.classList.toggle("face", face);
-      for (const kind of ["add", "edit", "delete"]) one.classList.toggle("k-" + kind, face && u.tree.kind === kind);
-      const look = face && key ? key + "|" + u.tree.keys.length + "|" + deps.running(key) : "";
+      grow(one, u.s, key ? room(u.x) : 0);
+      for (const kind of ["add", "edit", "delete"]) one.classList.toggle("k-" + kind, u.tree.kind === kind);
+      const look = key ? key + "|" + u.tree.keys.length + "|" + deps.running(key) : "";
       if (one.dataset.look === look) return;
       one.dataset.look = look;
-      one.innerHTML = face && key ? pet(key, { size: 14, running: deps.running(key) }) + '<b class="tl-n">' + u.tree.keys.length + "</b>" : "";
+      one.innerHTML = key ? pet(key, { size: FACE, running: deps.running(key) }) + '<b class="tl-n">' + u.tree.keys.length + "</b>" : "";
     });
     show();
+  }
+
+  /** A point grows from a dot into its session's face as the room around it opens, its eyes coming in over the second half. @param {HTMLElement} one @param {number} s @param {number} room */
+  function grow(one, s, room) {
+    const t = ease((room - GROW_FROM) / (GROW_TO - GROW_FROM));
+    const dot = DOT * s;
+    one.style.setProperty("--d", Math.max(dot, dot + (FACE - dot) * t).toFixed(2));
+    one.style.setProperty("--t", t.toFixed(3));
+    one.style.setProperty("--eyes", ease((t - 0.5) / 0.4).toFixed(3));
   }
 
   /** @param {string} id */
@@ -387,7 +401,7 @@ export function createTimeline(deps) {
       .map(
         (p) =>
           '<button class="tl-bead k-' + p.kind + (faint(p) ? " faint" : "") + '" data-key="' + esc(p.key) + '"' + (p.session ? ' data-session="' + esc(p.session) + '"' : "") +
-          ' aria-label="' + esc(when(p.time) + " · " + named(p)) + '">' + (p.session ? pet(p.session, { size: 14, running: deps.running(p.session) }) : "") + "</button>",
+          ' aria-label="' + esc(when(p.time) + " · " + named(p)) + '">' + (p.session ? pet(p.session, { size: FACE, running: deps.running(p.session) }) : "") + "</button>",
       )
       .join("");
     plant();

@@ -14,6 +14,11 @@
 - Resting the pointer on the timeline marks the moment a click goes back to; the frame and the replay button say what they do, and Now at the present reads as a state rather than a button.
 - An Agent can ask the user to look at Nodes with `tent show <node-id>...`: its face sits after their names on the tree and in their cards, resting on it outlines the whole set, and clicking it lights them. Showing again replaces the set; `tent show` alone clears it. The graph Skill tells Agents to use it when a turn leaves a decision or a result for the user.
 - Outlines drawn from the timeline sit outside a Node's selection ring, so both show.
+- A point on the timeline grows smoothly from a dot into its session's face as zooming in opens room around it; changes are drawn solid like additions, additions carry a small mark, and removals stay hollow.
+- Every session's face is brighter, the same colour on the timeline, at the top right, on Nodes and in cards.
+- Zoomed in, a faint cone joins the overview's frame to the ends of the timeline and the zoom shows under Now, so a narrower frame reads as a closer look.
+- The first point and the Now marker show whole at the ends of the timeline.
+- A point's card opens out of its point, and a face a session has just shown pops in.
 - A comment to a DeepSeek Harness session reaches it while a second copy of the plugin takes over its inbox.
 
 ## 0.3.0
