@@ -742,7 +742,11 @@ test("a comment picture goes with the package and expires a day after delivery",
       ),
     );
     await f.settle();
-    for (const filename of stored) assert.ok((await fs.stat(filename)).mtimeMs > 0);
+    // A comment shows as delivered just before its pictures are marked.
+    for (const filename of stored) {
+      for (let i = 0; i < 100 && (await fs.stat(filename)).mtimeMs === 0; i++) await delay(20);
+      assert.ok((await fs.stat(filename)).mtimeMs > 0);
+    }
 
     f.hold();
     const [removed] = await (await post({ ...input, picture, to: "codex:gone-3" })).json();
