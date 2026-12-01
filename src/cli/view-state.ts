@@ -18,6 +18,7 @@ import { formatCommentPackage } from "../fs/comment-delivery.js";
 import { crossAgent, type CrossAgent } from "../fs/cross-agent.js";
 import { SqliteDocumentHistory } from "../fs/sqlite-history.js";
 import { readRemovedSessions } from "../fs/view-settings.js";
+import { shownBySession } from "../core/return/shown.js";
 import { openViewTouch } from "./view-touch.js";
 
 type Points = ReturnType<typeof eventPoints>;
@@ -26,6 +27,7 @@ type Waiting = Awaited<ReturnType<ReturnType<typeof commentMail>["waiting"]>>;
 type Comments = Waiting["comments"];
 type Request = { to: string | null; delivery: Delivery };
 type ViewTurn = TurnSummary & { request: Request | null };
+type Shown = ReturnType<typeof shownBySession>;
 export type ViewUpdate =
   | ViewEvent
   | { sessions: SessionEntry[] }
@@ -33,7 +35,8 @@ export type ViewUpdate =
   | { comments: Comments }
   | { turns: ViewTurn[] }
   | { points: Points }
-  | { nodes: string[] };
+  | { nodes: string[] }
+  | { shown: Shown };
 
 const LIST_EVERY_MS = 5000;
 
@@ -66,6 +69,7 @@ export async function openViewState(
   let turns: ViewTurn[] = [];
   let points: Points = { points: [], stretches: [] };
   let turnRevisions: number[] = [];
+  let shown: Shown = {};
   let touch: ReturnType<typeof openViewTouch> | undefined;
 
   const watcher = live
@@ -94,11 +98,13 @@ export async function openViewState(
       dirty = false;
       try {
         const graph = inspectGraph ? await inspect() : current;
-        const [savedTurns, waiting, removed] = await Promise.all([
+        const [savedTurns, waiting, removed, shownRows] = await Promise.all([
           store.turns.list(),
           commentBox.waiting(),
           readRemovedSessions(systemRoot),
+          store.turns.shown(),
         ]);
+        const nextShown = shownBySession(shownRows, removed);
         const nextTurns = savedTurns.map(({ turn }) => {
           const request = waiting.requests.get(turn.id);
           return {
@@ -119,10 +125,12 @@ export async function openViewState(
         }));
         const problemsChanged = !isDeepStrictEqual(problems, nextProblems);
         const commentsChanged = !isDeepStrictEqual(comments, waiting.comments);
+        const shownChanged = !isDeepStrictEqual(shown, nextShown);
         current = graph;
         sessions = nextSessions;
         problems = nextProblems;
         comments = waiting.comments;
+        shown = nextShown;
         turns = nextTurns;
         turnRevisions = nextRevisions;
         if (events.length || turnsChanged) points = eventPoints(history.timeline(), turns);
@@ -132,6 +140,7 @@ export async function openViewState(
         if (problemsChanged) publish({ problems });
         if (commentsChanged) publish({ comments });
         if (turnsChanged) publish({ turns });
+        if (shownChanged) publish({ shown });
       } catch (error) {
         dirty ||= inspectGraph;
         throw error;
@@ -199,6 +208,7 @@ export async function openViewState(
       problems,
       sessions,
       comments,
+      shown,
     }),
     async close() {
       clearInterval(timer);

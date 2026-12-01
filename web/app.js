@@ -26,7 +26,8 @@ import { picture } from "./picture.js";
 /** @typedef {"goal" | "prompt" | "output" | "hollow" | "changes" | "comments" | "problems"} Filter */
 /**
  * @typedef {{from: "turn", turn: string} | {from: "say", turn: string, key: string, ids: Set<string>} | {from: "find", q: string, ids: Set<string>} |
- *   {from: "pick", ids: Set<string>} | {from: "held", ids: Set<string>} | {from: "point", key: string, turn: string | null, ids: Set<string>}} Lit
+ *   {from: "pick", ids: Set<string>} | {from: "held", ids: Set<string>} | {from: "point", key: string, turn: string | null, ids: Set<string>} |
+ *   {from: "shown", key: string, ids: Set<string>}} Lit
  * @typedef {import("./timeline.js").Point} Point
  */
 /** @typedef {{order: Record<string, string[]>, sides: Record<string, number>}} Arranged */
@@ -102,6 +103,7 @@ const state = {
   /** @type {Lit | null} */ lit: null,
   only: readOnly(),
   /** @type {import("./timeline.js").Turn[]} */ turns: [],
+  /** @type {Record<string, {time: string, nodes: string[]}>} */ shown: {},
   /** @type {import("./timeline.js").Points} */ points: { points: [], stretches: [] },
   /** @type {import("./ink.js").Tool} */ tool: "select",
   /** @type {Map<string, number>} */
@@ -125,7 +127,11 @@ const map = createMap(world, {
 let fitted = false;
 let live = { x: 0, y: 0, k: 1 };
 let movedAt = 0;
-const far = createFar(world, map, { view: () => live });
+/** @type {Map<string, string[]>} */
+let showers = new Map();
+/** @type {Set<string> | null} */
+let shownNodes = null;
+const far = createFar(world, map, { view: () => live, shown: () => (state.moment === null ? shownNodes : null) });
 const camera = createCamera(stage, world, {
   onTap: tap,
   onGesture: () => {
@@ -327,6 +333,7 @@ const asComments = (comments) => comments ?? [];
 /** @param {any} graph @param {any[]} [events] */
 export function load(graph, events = state.timeline) {
   setSessions(graph.sessions ?? []);
+  setShown(graph.shown);
   state.graph = graph;
   state.timeline = events;
   state.history = new History(events);
@@ -467,6 +474,72 @@ const typeWord = (type) => '<span class="tw">' + esc(t("type." + type)) + "</spa
 /** @param {string} id */
 const freshSay = (id) => (drawn.fresh?.has(id) ? ' data-say="' + esc(t("fresh")) + '"' : "");
 
+const SHOWN_FACES = 3;
+
+/** @param {Record<string, {time: string, nodes: string[]}> | undefined} shown */
+function setShown(shown) {
+  state.shown = shown ?? {};
+  showers = new Map();
+  for (const [key, one] of Object.entries(state.shown).sort((a, b) => (a[1].time < b[1].time ? 1 : -1)))
+    for (const id of one.nodes) showers.set(id, [...(showers.get(id) ?? []), key]);
+  shownNodes = showers.size ? new Set(showers.keys()) : null;
+}
+
+/** @param {string} key */
+const shownIds = (key) => (state.shown[key]?.nodes ?? []).filter((id) => state.tree.byId.has(id));
+
+/** @param {string} key */
+const shownSay = (key) => t("shown.tip", nameOf(key), shownIds(key).length, when(state.shown[key]?.time ?? ""));
+
+/** @param {string} id */
+function faces(id) {
+  const keys = state.moment === null ? showers.get(id) ?? [] : [];
+  if (!keys.length) return "";
+  return (
+    '<span class="shows">' +
+    keys
+      .slice(0, SHOWN_FACES)
+      .map((key) => '<i class="sf" data-act="shown" data-shown="' + esc(key) + '" data-say="' + esc(shownSay(key)) + '">' + pet(key, { size: 16, running: running(key) }) + "</i>")
+      .join("") +
+    (keys.length > SHOWN_FACES ? '<span class="sf-more">+' + (keys.length - SHOWN_FACES) + "</span>" : "") +
+    "</span>"
+  );
+}
+
+let facing = "";
+/** @type {string | null} */
+let facesOf = null;
+
+function dimFaces() {
+  const only = facing || facesOf;
+  for (const f of /** @type {NodeListOf<HTMLElement>} */ (world.querySelectorAll(".sf"))) {
+    f.classList.toggle("dim", !!only && f.dataset.shown !== only);
+    f.classList.toggle("on", !!facing && f.dataset.shown === facing);
+  }
+}
+
+document.addEventListener("pointerover", (e) => {
+  const key = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest?.(".sf"))?.dataset.shown ?? "";
+  if (key === facing) return;
+  facing = key;
+  map.outline(key ? drawnFor(shownIds(key)) : null, key ? hueOf(key) : 0);
+  dimFaces();
+});
+
+/** @param {string | null} key */
+function showSession(key) {
+  facesOf = key;
+  timeline.showSession(key);
+  dimFaces();
+}
+
+/** @param {string} key */
+function lightShown(key) {
+  if (state.lit?.from === "shown" && state.lit.key === key) return dropLit();
+  turnCard.hide();
+  setLit({ from: "shown", key, ids: new Set(shownIds(key)) });
+}
+
 /** @param {string} id */
 function marks(id) {
   const present = state.moment === null;
@@ -480,6 +553,7 @@ function marks(id) {
     ? '<span class="nm done" data-act="since" title="' + esc(t("comment.handledTip")) + '"><i class="comment-mk"></i><i class="tick"></i></span>'
     : '<span class="nm handed" data-act="comments" title="' + esc(t("delivery.delivered")) + '"><i class="comment-mk"></i></span>';
   return (
+    faces(id) +
     (n ? '<span class="nm" data-act="comments" title="' + esc(t("comment.marks", n)) + '"><i class="comment-mk"></i>' + n + "</span>" : echo) +
     (held ? '<span class="nm held" data-act="held" title="' + esc(t("held.count", held)) + '"><i class="comment-mk"></i>' + held + "</span>" : "") +
     (state.problems.has(id) ? '<i class="bad" title="' + esc(t("pn.problem")) + '"></i>' : "")
@@ -831,6 +905,7 @@ function render(anchor = state.selected ?? state.tree.roots[0]?.id ?? null, { ho
   boundZoom();
   far.changed();
   far.setMarks(farMarks());
+  dimFaces();
   highlight();
   applyStirs();
   if (fitted && before && !hold) return fitAll(220);
@@ -1344,6 +1419,7 @@ function tap(target, event) {
     return render(node.id);
   }
   if (act === "since") return openSince(node.id);
+  if (act === "shown") return lightShown(/** @type {string} */ (/** @type {HTMLElement} */ (target.closest("[data-shown]")).dataset.shown));
   if (act === "comments") return void showComments(/** @type {HTMLElement | null} */ (target.closest(".p"))?.dataset.id ?? node.id);
   if (act === "held") {
     const dot = /** @type {HTMLElement} */ (target.closest("[data-act]"));
@@ -3044,7 +3120,7 @@ function openRow(key) {
   }
   const opened = was !== key && !!pop.querySelector('.rs-item.open[data-row="' + CSS.escape(key) + '"]');
   pop.dataset.open = opened ? key : "";
-  timeline.showSession(opened && key.startsWith(ROW) ? key.slice(ROW.length) : null);
+  showSession(opened && key.startsWith(ROW) ? key.slice(ROW.length) : null);
   if (!opened) return;
   const item = /** @type {HTMLElement} */ (pop.querySelector(".rs-item.open"));
   const more = /** @type {HTMLElement} */ (item.querySelector(".rs-more"));
@@ -3118,7 +3194,7 @@ function closePop() {
   pop.style.maxHeight = "";
   $(".bots").classList.remove("on");
   for (const el of $(".bots").querySelectorAll(".bot.on")) el.classList.remove("on");
-  timeline.showSession(null);
+  showSession(null);
   return true;
 }
 
@@ -3284,6 +3360,7 @@ function renderLitBar(hasPickBar) {
   else if (lit?.from === "find") what = "“" + lit.q + "”";
   else if (lit?.from === "pick") what = t("lit.pick", lit.ids.size);
   else if (lit?.from === "held") what = t("held.count", heldComments().filter((h) => !h.lost).length);
+  else if (lit?.from === "shown") what = shownSay(lit.key);
   else if (lit?.from === "point" || lit?.from === "say") {
     const point = state.points.points.find((x) => x.key === lit.key);
     if (point) what = named(point) + " · " + when(point.time);
@@ -4307,6 +4384,11 @@ function listen() {
     corner();
     timeline.wake();
     turnCard.update(state.turns);
+  });
+  source.addEventListener("shown", (message) => {
+    setShown(JSON.parse(/** @type {MessageEvent} */ (message).data).shown);
+    if (state.lit?.from === "shown") state.lit.ids = new Set(shownIds(state.lit.key));
+    if (state.moment === null) render(null, { hold: true });
   });
   source.addEventListener("points", (message) => {
     const points = JSON.parse(/** @type {MessageEvent} */ (message).data).points;

@@ -12,6 +12,8 @@
 - Zoomed in, the timeline shows the overview with its frame, so the stretch shown can be dragged, resized or widened to the whole history again.
 - The timeline zooms in until the closest points stand apart, a gathered point from one session shows that session's face with a count, and points that cannot stand apart open a card listing them.
 - Resting the pointer on the timeline marks the moment a click goes back to; the frame and the replay button say what they do, and Now at the present reads as a state rather than a button.
+- An Agent can ask the user to look at Nodes with `tent show <node-id>...`: its face sits after their names on the tree and in their cards, resting on it outlines the whole set, and clicking it lights them. Showing again replaces the set; `tent show` alone clears it. The graph Skill tells Agents to use it when a turn leaves a decision or a result for the user.
+- Outlines drawn from the timeline sit outside a Node's selection ring, so both show.
 
 ## 0.3.0
 

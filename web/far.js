@@ -38,7 +38,7 @@ const mid = (n) => (n.line ? n.line.y : n.item.lh / 2);
  * @param {HTMLElement} world
  * @param {{items: () => Map<string, Item>, marked: () => {selected: string | null, match: Set<string> | null, way: Set<string> | null, said: Set<string> | null,
  *   chosen: Set<string> | null}, peeked: () => Set<string> | null}} map
- * @param {{view: () => {x: number, y: number, k: number}}} deps
+ * @param {{view: () => {x: number, y: number, k: number}, shown: () => Set<string> | null}} deps
  */
 export function createFar(world, map, deps) {
   const layer = /** @type {HTMLElement} */ (world.querySelector("#far"));
@@ -50,7 +50,7 @@ export function createFar(world, map, deps) {
   /** @type {Name[]} */
   let ranked = [];
   /** @type {[Set<string> | null, Set<string> | null, string | null]} */
-  let rankedFor = [null, null, null];
+  let rankedFor = [null, null, null, null];
   /** @type {Map<string, Mark>} */
   let marks = new Map();
   let far = [false, false, false, false];
@@ -97,7 +97,8 @@ export function createFar(world, map, deps) {
     }
     canvas.hidden = top.hidden = false;
     const { match, said, selected } = map.marked();
-    const relit = match !== rankedFor[0] || said !== rankedFor[1] || selected !== rankedFor[2];
+    const shown = deps.shown();
+    const relit = match !== rankedFor[0] || said !== rankedFor[1] || selected !== rankedFor[2] || shown !== rankedFor[3];
     if (stale || relit) rank();
     if (stale || relit || switched.includes(true) || k !== placedAt) place(k, x, y, switched);
     stale = false;
@@ -108,14 +109,15 @@ export function createFar(world, map, deps) {
   function rank() {
     const items = map.items();
     const { match, said, selected } = map.marked();
-    rankedFor = [match, said, selected];
-    const named = (/** @type {string} */ id) => !!match?.has(id) || !!said?.has(id) || id === selected;
+    const shown = deps.shown();
+    rankedFor = [match, said, selected, shown];
+    const named = (/** @type {string} */ id) => !!match?.has(id) || !!said?.has(id) || id === selected || !!shown?.has(id);
     /** @type {Map<string, {item: Item, line: Line | null, lit: boolean}>} */
     const wanted = new Map();
     for (const item of items.values()) {
       const lit = named(item.id);
       if (lit || (item.depth < 2 && item.node.type === "goal")) wanted.set(item.id, { item, line: null, lit });
-      if ((match || said || selected) && !item.held) for (const line of item.lines) if (named(line.id)) wanted.set(item.id + " " + line.id, { item, line, lit: true });
+      if ((match || said || selected || shown) && !item.held) for (const line of item.lines) if (named(line.id)) wanted.set(item.id + " " + line.id, { item, line, lit: true });
     }
     for (const [key, n] of names)
       if (!wanted.has(key)) {

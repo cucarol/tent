@@ -185,7 +185,7 @@ test("unknown and removed top-level commands show one command list and runnable 
     assert.equal(error.stdout, "");
     assert.equal(
       error.stderr.trimEnd(),
-      `Unknown command: tent ${args[0]}\nCommands: init scan load check explain view export node hook\nNext: tent --help`,
+      `Unknown command: tent ${args[0]}\nCommands: init scan load check explain show view export node hook\nNext: tent --help`,
     );
   }
   const help = await promisify(execFile)(

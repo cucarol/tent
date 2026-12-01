@@ -7,6 +7,7 @@ import {
   type TurnFile,
   type TurnObservation,
 } from "../core/return/turn-record.js";
+import type { Shown } from "../core/return/shown.js";
 
 export const TURN_SCHEMA = `
   CREATE TABLE IF NOT EXISTS turns(
@@ -17,6 +18,10 @@ export const TURN_SCHEMA = `
   CREATE TABLE IF NOT EXISTS stop_turns(
     checkout TEXT NOT NULL, host TEXT NOT NULL, session TEXT NOT NULL,
     turn TEXT NOT NULL REFERENCES turns(id), PRIMARY KEY(checkout,host,session)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS shown(
+    host TEXT NOT NULL, session TEXT NOT NULL, time TEXT NOT NULL, nodes TEXT NOT NULL,
+    PRIMARY KEY(host,session)
   ) STRICT;`;
 
 type TurnRow = Omit<Turn, "files" | "events"> & {
@@ -128,6 +133,23 @@ export function sqliteTurns(open: () => Promise<DatabaseSync>) {
       return !!(await open())
         .prepare("UPDATE turns SET explanation=?,revision=revision+1 WHERE id=?")
         .run(markdown, id).changes;
+    },
+    /** Replaces what the session showed before; no Nodes clears it. */
+    async show(host: string, session: string, nodes: readonly string[], time: string) {
+      const db = await open();
+      if (!nodes.length)
+        db.prepare("DELETE FROM shown WHERE host=? AND session=?").run(host, session);
+      else
+        db.prepare(
+          `INSERT INTO shown(host,session,time,nodes) VALUES(?,?,?,?)
+           ON CONFLICT(host,session) DO UPDATE SET time=excluded.time,nodes=excluded.nodes`,
+        ).run(host, session, time, JSON.stringify(nodes));
+    },
+    async shown(): Promise<Shown[]> {
+      const rows = (await open())
+        .prepare("SELECT host,session,time,nodes FROM shown ORDER BY time")
+        .all() as { host: string; session: string; time: string; nodes: string }[];
+      return rows.map((row) => ({ ...row, nodes: JSON.parse(row.nodes) as string[] }));
     },
   };
 }

@@ -1024,9 +1024,51 @@ a {
   box-shadow: inset 0 0 0 1px var(--text-3);
 }
 
+/* Outside the line, so a selected or the top Node keeps its own ring beside it. */
 .line.peek,
 .p.peek {
-  box-shadow: inset 0 0 0 1.5px hsl(var(--peek-h) 50% 52%);
+  outline: 1.5px solid hsl(var(--peek-h) 50% 52%);
+  outline-offset: 3px;
+}
+
+.shows {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+}
+
+.sf {
+  display: grid;
+  cursor: pointer;
+  transition: opacity 0.15s var(--ease);
+}
+
+.sf > .pet {
+  width: max(15px, 0.95em);
+  height: max(15px, 0.95em);
+  border-radius: 22%;
+  transition: transform 0.12s var(--ease);
+}
+
+.sf:hover > .pet {
+  transform: scale(1.12);
+}
+
+.sf.on > .pet {
+  outline: 1.5px solid hsl(var(--h) 60% 66%);
+  outline-offset: 1px;
+}
+
+.sf.dim {
+  opacity: 0.28;
+}
+
+.sf-more {
+  margin-left: 1px;
+  font-size: 11px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
 }
 
 .mkbox {

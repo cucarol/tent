@@ -71,6 +71,17 @@ export function crossAgent(script = crossAgentScript()) {
         return null;
       }
     },
+    /** The agent session this process runs in, as cross-agent tells it from the process tree. */
+    async self(): Promise<SessionRef | null> {
+      const { code, out } = await run(script, ["self", "--json"]);
+      if (code !== 0) return null;
+      try {
+        const { host, id } = JSON.parse(out) as Partial<SessionRef>;
+        return host && id ? { host, id } : null;
+      } catch {
+        return null;
+      }
+    },
     async send(
       to: SessionRef,
       text: string,

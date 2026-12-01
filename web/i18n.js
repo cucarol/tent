@@ -62,6 +62,7 @@ const words = {
   "lit.dim": "Dim others",
   "lit.only": "Show only highlighted",
   "lit.clear": "Clear highlight",
+  "shown.tip": (name, n, when) => name + " wants you to look at these " + n + " · " + when,
   "lit.pick": (n) => (n === 1 ? "Showing only this Node" : "Showing only these " + n),
   "turn.prev": "Previous paragraph",
   "turn.next": "Next paragraph",

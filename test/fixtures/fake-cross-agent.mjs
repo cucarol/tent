@@ -7,7 +7,10 @@ const input = args.at(-1) === "-" ? readFileSync(0, "utf8") : "";
 if (process.env.FAKE_CROSS_AGENT_LOG && command === "send")
   appendFileSync(process.env.FAKE_CROSS_AGENT_LOG, JSON.stringify({ command, args, input }) + "\n");
 if (command === "list") console.log(process.env.FAKE_CROSS_AGENT_LIST ?? "[]");
-else if (command === "send") {
+else if (command === "self") {
+  if (!process.env.FAKE_CROSS_AGENT_SELF) process.exit(1);
+  console.log(process.env.FAKE_CROSS_AGENT_SELF);
+} else if (command === "send") {
   // A test holds the answer while FAKE_CROSS_AGENT_HOLD names a file that exists.
   const hold = process.env.FAKE_CROSS_AGENT_HOLD;
   while (hold && existsSync(hold)) await setTimeout(20);

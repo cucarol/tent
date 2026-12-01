@@ -128,7 +128,11 @@ export class SqliteDocumentHistory implements DocumentHistory {
           );
         db.exec("PRAGMA synchronous=EXTRA; PRAGMA foreign_keys=ON");
         if (create) db.exec(HISTORY_SCHEMA);
-        else if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='stop_turns'").get())
+        else if (
+          db
+            .prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name IN ('stop_turns','shown')")
+            .get()?.n !== 2
+        )
           db.exec(TURN_SCHEMA);
         this.database = db;
         return db;

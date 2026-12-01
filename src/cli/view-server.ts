@@ -411,6 +411,7 @@ function sendEvent(response: ServerResponse, update: ViewUpdate) {
   else if ("turns" in update) prefix = "event: turns\n";
   else if ("points" in update) prefix = "event: points\n";
   else if ("nodes" in update) prefix = "event: touch\n";
+  else if ("shown" in update) prefix = "event: shown\n";
   response.write(prefix + "data: " + JSON.stringify(update) + "\n\n");
 }
 

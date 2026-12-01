@@ -37,6 +37,8 @@ Keep the graph true to what the user wants now and what the work has produced. W
 
 When Tent brings the user's comments on the graph, do what each asks and tell the user what you did.
 
+When the turn leaves something the user should look at (a decision to make, a result to check), run `tent show <node-id>...` with just those Nodes; it puts your face on them on the user's page and replaces what you showed before. Skip it when nothing needs their eyes.
+
 ## A Node file
 
 A Node is one Markdown file at `.tent/<Goal>/…/<Name>/<Name>.md`, inside the directory of the goal it is under.

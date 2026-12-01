@@ -129,6 +129,15 @@ async function main() {
     return;
   }
 
+  if (cmd === "show") {
+    const { runShowCommand } = await import("./show-command.js");
+    const result = await runShowCommand(args);
+    if (result.stdout) process.stdout.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
+    if (result.exitCode !== 0) process.exitCode = result.exitCode;
+    return;
+  }
+
   if (cmd === "node") {
     const { runNodeCommand } = await import("./node-commands.js");
     const [sub, ...rest] = args;
@@ -147,6 +156,7 @@ async function main() {
         "load",
         "check",
         "explain",
+        "show",
         "view",
         "export",
         "node",
@@ -188,6 +198,7 @@ Read and record
   tent check                         Nodes that are not valid, and ids and files a Node names that are gone.
   tent explain <turn-id> --message -
                                      Tell the user what a turn did, when they ask.
+  tent show <node-id>...             Ask the user to look at these Nodes; with no ids, stop asking.
 
 Show
   tent view [--no-open]              Show the graph to the user in a browser.

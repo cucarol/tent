@@ -18,6 +18,7 @@ export const wordsZh = {
   "lit.dim": "其余变暗",
   "lit.only": "只显示高亮",
   "lit.clear": "取消高亮",
+  "shown.tip": (name, n, when) => name + " 想让你看这 " + n + " 个 · " + when,
   "lit.pick": (n) => "只显示这 " + n + " 个",
   "turn.prev": "上一段",
   "turn.next": "下一段",
