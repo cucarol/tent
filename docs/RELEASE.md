@@ -14,6 +14,7 @@
 - Resting the pointer on the timeline marks the moment a click goes back to; the frame and the replay button say what they do, and Now at the present reads as a state rather than a button.
 - An Agent can ask the user to look at Nodes with `tent show <node-id>...`: its face sits after their names on the tree and in their cards, resting on it outlines the whole set, and clicking it lights them. Showing again replaces the set; `tent show` alone clears it. The graph Skill tells Agents to use it when a turn leaves a decision or a result for the user.
 - Outlines drawn from the timeline sit outside a Node's selection ring, so both show.
+- A comment to a DeepSeek Harness session reaches it while a second copy of the plugin takes over its inbox.
 
 ## 0.3.0
 

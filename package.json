@@ -1,6 +1,6 @@
 {
   "name": "vibe-tent",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "A context graph for your project: what you decided, and what came of it.",
   "type": "module",
   "bin": {
